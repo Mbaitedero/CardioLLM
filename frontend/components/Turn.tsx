@@ -1,6 +1,7 @@
 "use client";
 
 import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { AlertTriangle, FileHeart, Gauge, RotateCcw, ShieldAlert } from "lucide-react";
 import type { ChatResponse, Vitals } from "@/lib/api";
 
@@ -96,7 +97,13 @@ export default function Turn({
           <>
             <div className="answer">
               <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
                 components={{
+                  table: ({ children }) => (
+                    <div className="table-wrap">
+                      <table>{children}</table>
+                    </div>
+                  ),
                   a: ({ href, children }) => {
                     const m = href?.match(/^#source-(\d+)$/);
                     if (m) {

@@ -58,6 +58,19 @@ def list_risk_factors(v: dict) -> list[str]:
     return factors
 
 
+def describe_vitals(v: dict) -> str:
+    """The values the user entered, so the language model does not ask for them again."""
+    bmi = v["weight_kg"] / (v["height_cm"] / 100) ** 2
+    yes_no = lambda x: "yes" if x else "no"
+    return (
+        f"age {v['age']}, sex {v.get('sex', 'not given')}, blood pressure {v['systolic_bp']}/{v['diastolic_bp']} mmHg, "
+        f"height {v['height_cm']} cm, weight {v['weight_kg']} kg (BMI {bmi:.1f}), "
+        f"cholesterol {v.get('cholesterol', 'normal').replace('_', ' ')}, glucose {v.get('glucose', 'normal').replace('_', ' ')}, "
+        f"smoker {yes_no(v.get('smoker'))}, regular alcohol {yes_no(v.get('alcohol'))}, "
+        f"physically active {yes_no(v.get('physically_active', True))}"
+    )
+
+
 class RiskModel:
     """Loads the joblib bundle saved by notebook 02."""
 
@@ -71,8 +84,10 @@ class RiskModel:
         level = next(name for cut, name in LEVELS if prob < cut)
         factors = list_risk_factors(vitals)
         summary = (
-            f"Risk model score: {prob:.0%} ({level} compared with the training population; "
-            "this is not a 10-year risk). "
+            f"Vitals entered by the user: {describe_vitals(vitals)}. "
+            f"Risk model score: {prob:.0%} (level: {level}). Meaning: the model's estimated probability that a person "
+            "with these values has cardiovascular disease, learned from a dataset where about half the people had it. "
+            "It is not a 10-year risk and not a percentile or ranking against other people. "
             + ("Risk factors present: " + "; ".join(factors) + "." if factors else "No major risk factors were reported.")
         )
         return RiskFindings(round(prob, 3), level, factors, summary)

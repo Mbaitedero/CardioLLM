@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from cardiollm.llm import SYSTEM_PROMPT, ChatLLM, LLMError, build_system_message
+from cardiollm.llm.prompts import RUNTIME_NOTES
 
 
 def test_chat_parses_openai_response(monkeypatch):
@@ -33,7 +34,7 @@ def test_system_message_contains_findings_and_numbered_passages():
     )
     assert msg.startswith(SYSTEM_PROMPT)
     assert "ECG: ECG summary" in msg and "Risk: Risk summary" in msg and "[2] T2 (S2)" in msg
-    assert build_system_message(None, None, []) == SYSTEM_PROMPT
+    assert build_system_message(None, None, []) == SYSTEM_PROMPT + "\n\n" + RUNTIME_NOTES
 
 
 def test_reasoning_effort_is_sent_only_when_set(monkeypatch):

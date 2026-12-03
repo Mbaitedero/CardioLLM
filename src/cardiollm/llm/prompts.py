@@ -20,6 +20,12 @@ Rules:
 7. Machine learning findings can be wrong. Mention uncertainty when probabilities are moderate or results conflict."""
 
 
+# Added at runtime only (not part of the fine-tuning data, so SYSTEM_PROMPT stays in sync with notebook 03).
+RUNTIME_NOTES = """Formatting: write short paragraphs and bullet lists in Markdown. Use a table only to compare several items side by side.
+Reading the risk score: it is a probability from a model, never a percentile. Do not say it means "lower than X% of people".
+Use the vitals listed in the patient findings; never ask for information that is already there."""
+
+
 def build_context_block(ecg: dict | None, risk: dict | None, passages: list[dict]) -> str:
     """Format tool findings and retrieved passages for the current turn."""
     lines: list[str] = []
@@ -38,4 +44,4 @@ def build_context_block(ecg: dict | None, risk: dict | None, passages: list[dict
 
 def build_system_message(ecg: dict | None, risk: dict | None, passages: list[dict]) -> str:
     context = build_context_block(ecg, risk, passages)
-    return SYSTEM_PROMPT + ("\n\n" + context if context else "")
+    return SYSTEM_PROMPT + "\n\n" + RUNTIME_NOTES + ("\n\n" + context if context else "")

@@ -531,6 +531,36 @@ button {
   color: var(--oxblood);
 }
 
+.answer .table-wrap {
+  margin: 0 0 0.9em;
+  overflow-x: auto;
+}
+
+.answer table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.answer th,
+.answer td {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.answer th {
+  font-weight: 650;
+  border-bottom-color: var(--ink-soft, currentColor);
+}
+
+.answer tr:last-child td {
+  border-bottom: 0;
+}
+
 .cite {
   display: inline-grid;
   place-items: center;
