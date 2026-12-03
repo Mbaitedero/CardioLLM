@@ -33,6 +33,25 @@ Validation macro AUROC 0.933. The test macro AUROC (0.926) is in the range of pu
 |---|---|---|---|
 | Histogram gradient boosting, isotonic calibration | 0.804 | 0.736 | 0.180 |
 
+At the default 0.5 threshold, from the test confusion matrix (TN 5,479, FP 1,454, FN 2,172, TP 4,617; the test set is balanced, 50.5% healthy and 49.5% with disease):
+
+| Class | Precision | Recall | F1 |
+|---|---|---|---|
+| Disease (1) | 0.761 | 0.680 | 0.718 |
+| No disease (0) | 0.716 | 0.790 | 0.751 |
+| Macro average | 0.738 | 0.735 | 0.735 |
+
+The model is cautious at 0.5: precision is higher than recall, so about 1 in 3 people with the disease is missed. Section 6b of notebook 02 shows how the trade-off moves with the decision threshold (`results/risk/threshold_table.csv`):
+
+| Threshold | Precision | Recall | Specificity | F1 | Accuracy | Missed sick | False alarms |
+|---|---|---|---|---|---|---|---|
+| 0.3 | 0.634 | 0.875 | 0.505 | 0.735 | 0.688 | 850 | 3,435 |
+| 0.4 | 0.704 | 0.780 | 0.678 | **0.740** | 0.729 | 1,493 | 2,230 |
+| 0.5 | 0.761 | 0.680 | 0.790 | 0.718 | **0.736** | 2,172 | 1,454 |
+| 0.6 | 0.807 | 0.587 | 0.862 | 0.680 | 0.726 | 2,801 | 956 |
+
+Moving from 0.5 to 0.4 catches 679 more people with the disease for 776 more false alarms, and gives the best F1. For screening, where missing a sick person costs more than an extra check-up, 0.4 is the better choice. The app does not use a threshold: it shows the calibrated probability, a coarse level and the risk factors.
+
 54,886 training and 13,722 test rows after cleaning. Permutation importance (drop in AUROC): systolic blood pressure 0.186 dominates, then age 0.040 and cholesterol 0.033; every other feature is below 0.003. This matches clinical knowledge, and it also shows the score is mostly a blood pressure, age and cholesterol model. Trained with scikit-learn 1.6.1 (pinned in `pyproject.toml`). Files: `results/risk/`.
 
 ## 3. LLM fine-tuning (notebook 03)
