@@ -1,0 +1,9 @@
+{
+  "base_model": "unsloth/Llama-3.1-8B-Instruct-bnb-4bit",
+  "max_steps": 200,
+  "n_train": 391,
+  "n_eval": 25,
+  "rougeL_before": 0.1833,
+  "rougeL_after": 0.2849,
+  "final_train_loss": 0.3046
+}

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets and local config
+.env
+
+# Trained artifacts. The small ones ARE committed so the app runs right after cloning:
+#   models/ecg/ecg_resnet1d.pt (13 MB), models/risk/risk_model.joblib (2 MB), models/ecg/samples/
+# The LLM (4.9 GB GGUF) is shared through Google Drive, and the RAG index is rebuilt locally.
+*.gguf
+models/rag_index/
+models/chroma/
+
+# Python environment
+.venv*/
+
+# Raw datasets
+data/raw/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

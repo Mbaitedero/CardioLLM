@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cardiollm"
+version = "0.1.0"
+description = "LLM based multimodal conversational assistant for cardiovascular healthcare (ENSAF NLP project S3)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pandas>=2.0",
+    "scikit-learn==1.6.1",  # must match notebook 02, or risk_model.joblib may not load
+    "joblib>=1.3",
+    "torch>=2.2",
+    "langgraph>=0.2",
+    "langchain-core>=0.3",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "python-multipart>=0.0.9",
+    "httpx>=0.27",
+    "pydantic>=2.6",
+    "python-dotenv>=1.0",
+    "nltk>=3.8",
+    "sentence-transformers>=3.0",
+    "pypdf>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]

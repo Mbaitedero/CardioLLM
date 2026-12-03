@@ -1,0 +1,128 @@
+"""The LangGraph conversation graph: the "brain" that orchestrates every component.
+
+    START
+      |
+    input_guard ........ is the user describing an emergency?
+      |  yes ............................ emergency ... fixed safety message ... END
+      |  no
+    run_tools .......... analyse a new ECG upload and/or score new vitals
+      |
+    retrieve ........... fetch knowledge base passages (question + findings)
+      |
+    generate ........... LLM answers using findings, passages and chat history
+      |
+    output_guard ....... add notes if the answer mentions doses or sounds definitive
+      |
+     END
+
+Each node is a plain function that receives the current state and returns only
+the fields it changes. See docs/ARCHITECTURE.md for the design reasoning.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+
+from ..config import settings
+from ..ecg.labels import ECG_LABEL_DESCRIPTIONS
+from ..llm import LLMError, build_system_message
+from ..safety import check_output, detect_emergency, emergency_message
+from .services import Services
+from .state import CardioState
+
+log = logging.getLogger(__name__)
+
+
+def _last_user_text(state: CardioState) -> str:
+    for msg in reversed(state.get("messages", [])):
+        if isinstance(msg, HumanMessage):
+            return str(msg.content)
+    return ""
+
+
+def _to_chat_dicts(messages: list[AnyMessage]) -> list[dict]:
+    role = {"human": "user", "ai": "assistant"}
+    return [{"role": role[m.type], "content": str(m.content)} for m in messages if m.type in role]
+
+
+def build_graph(services: Services, checkpointer=None):
+    """Compile the graph. Pass a checkpointer to persist conversations (default: in memory)."""
+
+    def input_guard(state: CardioState) -> dict:
+        result = detect_emergency(_last_user_text(state))
+        return {"emergency": result.emergency, "emergency_categories": result.categories, "safety_notes": []}
+
+    def emergency(state: CardioState) -> dict:
+        return {"messages": [AIMessage(emergency_message(state.get("emergency_categories", [])))], "retrieved": []}
+
+    def run_tools(state: CardioState) -> dict:
+        updates: dict = {}
+        ecg_in = state.get("ecg_input")
+        if ecg_in:
+            if services.ecg is None:
+                updates["ecg_findings"] = {"summary": "An ECG was uploaded but the ECG model is not available.", "error": True}
+            else:
+                try:
+                    signal = np.asarray(ecg_in["signal"], dtype=np.float32)
+                    updates["ecg_findings"] = services.ecg.predict(signal, int(ecg_in.get("sampling_rate", 100))).to_dict()
+                except Exception as exc:
+                    log.exception("ECG analysis failed")
+                    updates["ecg_findings"] = {"summary": f"The ECG could not be analysed ({exc}).", "error": True}
+            updates["ecg_input"] = None  # consumed: do not re-analyse on the next turn
+        vitals = state.get("vitals_input")
+        if vitals:
+            if services.risk is None:
+                updates["risk_findings"] = {"summary": "Vitals were provided but the risk model is not available.", "error": True}
+            else:
+                updates["risk_findings"] = services.risk.predict(vitals).to_dict()
+            updates["vitals_input"] = None
+        return updates
+
+    def retrieve(state: CardioState) -> dict:
+        if services.retriever is None:
+            return {"retrieved": []}
+        query = _last_user_text(state)
+        ecg = state.get("ecg_findings") or {}
+        # Add the names of flagged ECG labels so "what does my result mean?" retrieves the right topic.
+        for label in ecg.get("positive_labels", []):
+            query += " " + ECG_LABEL_DESCRIPTIONS.get(label, label).split(":")[0]
+        return {"retrieved": services.retriever.search(query)}
+
+    def generate(state: CardioState) -> dict:
+        system = build_system_message(state.get("ecg_findings"), state.get("risk_findings"), state.get("retrieved", []))
+        history = _to_chat_dicts(state.get("messages", [])[-settings.history_messages:])
+        try:
+            answer = services.llm.chat([{"role": "system", "content": system}] + history)
+        except LLMError as exc:
+            log.error("%s", exc)
+            answer = (
+                "Sorry, I could not reach the language model right now. "
+                "Your findings are still shown below; please try again in a moment."
+            )
+        return {"messages": [AIMessage(answer)]}
+
+    def output_guard(state: CardioState) -> dict:
+        last = state["messages"][-1]
+        return {"safety_notes": check_output(str(last.content))}
+
+    g = StateGraph(CardioState)
+    g.add_node("input_guard", input_guard)
+    g.add_node("emergency", emergency)
+    g.add_node("run_tools", run_tools)
+    g.add_node("retrieve", retrieve)
+    g.add_node("generate", generate)
+    g.add_node("output_guard", output_guard)
+
+    g.add_edge(START, "input_guard")
+    g.add_conditional_edges("input_guard", lambda s: "emergency" if s.get("emergency") else "run_tools")
+    g.add_edge("emergency", END)
+    g.add_edge("run_tools", "retrieve")
+    g.add_edge("retrieve", "generate")
+    g.add_edge("generate", "output_guard")
+    g.add_edge("output_guard", END)
+    return g.compile(checkpointer=checkpointer or MemorySaver())

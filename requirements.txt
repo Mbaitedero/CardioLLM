@@ -1,0 +1,4 @@
+# Installs the cardiollm package in editable mode with all runtime + test dependencies.
+# The real dependency list lives in pyproject.toml. Run from the project root:
+#   pip install -r requirements.txt
+-e .[dev]

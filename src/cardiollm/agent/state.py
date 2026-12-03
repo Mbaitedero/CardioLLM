@@ -1,0 +1,35 @@
+"""The state that flows through the LangGraph conversation graph.
+
+LangGraph saves this state per conversation (thread_id) with a checkpointer,
+so anything stored here survives across turns. That is how a follow-up
+question like "is that dangerous?" still knows about the ECG uploaded earlier.
+
+Field lifecycle
+    messages          whole chat history; new messages are APPENDED (add_messages reducer)
+    ecg_input         a NEW upload for this turn only; cleared once analysed
+    vitals_input      NEW vitals for this turn only; cleared once scored
+    ecg_findings      latest ECG result, kept for the rest of the conversation
+    risk_findings     latest risk result, kept for the rest of the conversation
+    retrieved         knowledge base passages for the current turn
+    emergency         set by the input safety check for the current turn
+    emergency_categories, safety_notes   details for the current turn
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Optional, TypedDict
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
+
+class CardioState(TypedDict, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]
+    ecg_input: Optional[dict]  # {"signal": [[...12 values...], ...], "sampling_rate": int}
+    vitals_input: Optional[dict]  # see api/schemas.py PatientVitals
+    ecg_findings: Optional[dict]
+    risk_findings: Optional[dict]
+    retrieved: list[dict]
+    emergency: bool
+    emergency_categories: list[str]
+    safety_notes: list[str]

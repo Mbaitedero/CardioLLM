@@ -1,0 +1,26 @@
+{
+  "chosen": "bge-small-en-v1.5",
+  "best_overall": "Hybrid weighted a=1.0 (BM25 + bge-small-en-v1.5)",
+  "preprocessing": "+ stopwords + abbreviations",
+  "env": {
+    "RETRIEVER_MODE": "dense",
+    "EMBEDDING_MODEL": "BAAI/bge-small-en-v1.5",
+    "EMBEDDING_QUERY_PREFIX": "Represent this sentence for searching relevant passages: ",
+    "EMBEDDING_DOC_PREFIX": "",
+    "EMBEDDING_MAX_SEQ_LENGTH": 256,
+    "BM25_K1": 0.9,
+    "BM25_B": 0.9,
+    "TEXT_REMOVE_STOPWORDS": true,
+    "TEXT_LEMMATIZE": false,
+    "TEXT_STEM": false,
+    "TEXT_EXPAND_ABBREV": true
+  },
+  "test_metrics": {
+    "R@1": 0.6642066420664207,
+    "R@5": 0.8560885608856088,
+    "R@10": 0.915129151291513,
+    "MRR@10": 0.747793299361565
+  },
+  "bootstrap_win_rate_vs_runner_up": 0.0,
+  "runner_up": "Hybrid weighted a=1.0 (BM25 + bge-small-en-v1.5)"
+}

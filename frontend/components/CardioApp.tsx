@@ -1,0 +1,415 @@
+"use client";
+
+import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ClipboardList, FileHeart, Gauge, Paperclip, Plus, SendHorizontal, X } from "lucide-react";
+import {
+  API_URL,
+  ChatResponse,
+  EcgFindings,
+  Health,
+  RiskFindings,
+  Sample,
+  Source,
+  Vitals,
+  fetchSample,
+  getHealth,
+  getSamples,
+  sendMessage,
+} from "@/lib/api";
+import { EcgSignal, guessSamplingRate, parseEcg } from "@/lib/ecg";
+import { labelName } from "@/lib/labels";
+import MonitorLoader, { BeatGlyph } from "./MonitorLoader";
+import PatientSheet, { ShownEcg } from "./PatientSheet";
+import Turn, { TurnData } from "./Turn";
+import VitalsDialog from "./VitalsDialog";
+
+interface PendingEcg {
+  blob: Blob;
+  name: string;
+  signal: EcgSignal;
+  samplingRate: number;
+}
+
+const STARTERS = [
+  "What is atrial fibrillation, and why does it raise stroke risk?",
+  "Is a blood pressure of 135/85 high?",
+  "What are the warning signs of a heart attack?",
+];
+
+const DEFAULT_ECG_QUESTION = "Please explain my ECG.";
+const DEFAULT_VITALS_QUESTION = "What does my cardiovascular risk profile mean?";
+
+let idCounter = 0;
+const newId = () => `t${Date.now()}-${idCounter++}`;
+
+export default function CardioApp() {
+  const [turns, setTurns] = useState<TurnData[]>([]);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [ecg, setEcg] = useState<PendingEcg | null>(null);
+  const [vitals, setVitals] = useState<Vitals | null>(null);
+  const [lastVitals, setLastVitals] = useState<Vitals | null>(null);
+  const [vitalsOpen, setVitalsOpen] = useState(false);
+  const [pending, setPending] = useState<{ startedAt: number; label: string } | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [health, setHealth] = useState<Health | null | "offline">(null);
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [shownEcg, setShownEcg] = useState<ShownEcg | null>(null);
+  const [ecgFindings, setEcgFindings] = useState<EcgFindings | null>(null);
+  const [risk, setRisk] = useState<RiskFindings | null>(null);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [highlight, setHighlight] = useState<number | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetFresh, setSheetFresh] = useState(false);
+
+  const fileInput = useRef<HTMLInputElement>(null);
+  const textArea = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  const refreshHealth = useCallback(() => {
+    getHealth().then(setHealth).catch(() => setHealth("offline"));
+    getSamples().then(setSamples).catch(() => setSamples([]));
+  }, []);
+
+  useEffect(() => {
+    refreshHealth();
+  }, [refreshHealth]);
+
+  useEffect(() => {
+    // A new answer is shown from its first line; anything else scrolls to the bottom.
+    const last = turns[turns.length - 1];
+    if (last?.role === "assistant" && !pending) {
+      document.getElementById(last.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [turns, pending]);
+
+  useEffect(() => {
+    const el = textArea.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [text]);
+
+  const attachBlob = async (blob: Blob, name: string, rate?: number) => {
+    setAttachError(null);
+    try {
+      const signal = await parseEcg(blob, name);
+      setEcg({ blob, name, signal, samplingRate: rate ?? guessSamplingRate(signal.samples) });
+    } catch (e) {
+      setAttachError(`${name}: ${(e as Error).message}`);
+    }
+  };
+
+  const onFile = async (f: File | undefined) => {
+    if (!f) return;
+    if (f.size > 5 * 1024 * 1024) {
+      setAttachError(`${f.name} is larger than 5 MB. Export 10 seconds of ECG as .npy or .csv.`);
+      return;
+    }
+    await attachBlob(f, f.name);
+    if (fileInput.current) fileInput.current.value = "";
+  };
+
+  const openSample = async (s: Sample) => {
+    try {
+      await attachBlob(await fetchSample(s.file), s.file, s.sampling_rate);
+      textArea.current?.focus();
+    } catch (e) {
+      setAttachError((e as Error).message);
+    }
+  };
+
+  const applyResponse = (r: ChatResponse) => {
+    setThreadId(r.thread_id);
+    setEcgFindings(r.ecg_findings);
+    setRisk(r.risk_findings);
+    setSources(r.sources);
+    setHighlight(null);
+    if (r.ecg_findings || r.risk_findings || r.sources.length) setSheetFresh(true);
+  };
+
+  const run = async (userTurn: TurnData, payload: Parameters<typeof sendMessage>[0], assistantId: string) => {
+    setPending({ startedAt: Date.now(), label: payload.ecg ? "Reading the ECG and writing an answer" : "Writing an answer" });
+    try {
+      const r = await sendMessage(payload);
+      applyResponse(r);
+      setTurns((t) => [...t.filter((x) => x.id !== assistantId), { id: assistantId, role: "assistant", text: r.answer, time: Date.now(), response: r }]);
+    } catch (e) {
+      setTurns((t) => [
+        ...t.filter((x) => x.id !== assistantId),
+        { id: assistantId, role: "assistant", text: "", time: Date.now(), error: (e as Error).message },
+      ]);
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const retryPayloads = useRef<Record<string, Parameters<typeof sendMessage>[0]>>({});
+
+  const send = async () => {
+    if (pending) return;
+    const message = text.trim() || (ecg ? DEFAULT_ECG_QUESTION : vitals ? DEFAULT_VITALS_QUESTION : "");
+    if (!message) return;
+    const userTurn: TurnData = { id: newId(), role: "user", text: message, time: Date.now(), ecgName: ecg?.name, vitals };
+    const assistantId = newId();
+    const payload = {
+      message,
+      threadId,
+      vitals,
+      ecg: ecg ? { blob: ecg.blob, name: ecg.name, samplingRate: ecg.samplingRate } : null,
+    };
+    retryPayloads.current[assistantId] = payload;
+    if (ecg) setShownEcg({ signal: ecg.signal, name: ecg.name, samplingRate: ecg.samplingRate });
+    if (vitals) setLastVitals(vitals);
+    setTurns((t) => [...t, userTurn]);
+    setText("");
+    setEcg(null);
+    setVitals(null);
+    await run(userTurn, payload, assistantId);
+  };
+
+  const retry = (assistantId: string) => {
+    const payload = retryPayloads.current[assistantId];
+    if (!payload || pending) return;
+    run(turns.find((t) => t.id === assistantId)!, payload, assistantId);
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  const reset = () => {
+    setTurns([]);
+    setThreadId(null);
+    setShownEcg(null);
+    setEcgFindings(null);
+    setRisk(null);
+    setSources([]);
+    setEcg(null);
+    setVitals(null);
+    setText("");
+    setSheetFresh(false);
+  };
+
+  const cite = (n: number) => {
+    setHighlight(n);
+    setSheetOpen(true);
+  };
+
+  const canSend = !pending && (text.trim() !== "" || ecg !== null || vitals !== null);
+  const offline = health === "offline";
+  const comps = health && health !== "offline" ? health.components : null;
+  const status: [string, boolean | undefined][] = [
+    ["ECG model", comps?.ecg_model],
+    ["Risk model", comps?.risk_model],
+    ["Knowledge base", comps?.knowledge_base],
+  ];
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <BeatGlyph className="brand-glyph" />
+          <span className="brand-name">CardioLLM</span>
+        </div>
+
+        <div className="status" aria-live="polite">
+          {offline ? (
+            <button type="button" className="status-offline" onClick={refreshHealth}>
+              API not reachable at {API_URL}. Start it with <code>python -m cardiollm.api</code>, then click to retry.
+            </button>
+          ) : (
+            status.map(([name, ok]) => (
+              <span key={name} className={`status-item ${ok ? "is-ok" : ok === false ? "is-off" : ""}`}>
+                <span className="dot" aria-hidden="true" />
+                {name}
+                <span className="visually-hidden">{ok ? " loaded" : " not loaded"}</span>
+              </span>
+            ))
+          )}
+        </div>
+
+        <div className="topbar-actions">
+          <button type="button" className="btn btn-quiet sheet-toggle" onClick={() => { setSheetOpen(true); setSheetFresh(false); }}>
+            <ClipboardList size={17} aria-hidden="true" /> <span className="btn-label">Patient sheet</span>
+            {sheetFresh && <span className="fresh" aria-label="updated" />}
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={reset} disabled={!!pending}>
+            <Plus size={17} aria-hidden="true" /> <span className="btn-label">New conversation</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="workspace">
+        <section className="conversation" aria-label="Conversation">
+          <div className="scroll">
+            {turns.length === 0 ? (
+              <div className="welcome">
+                <h1>Ask about your heart, or show it an ECG.</h1>
+                <p className="lede">
+                  CardioLLM reads 12-lead ECGs and your blood pressure figures, then explains them in plain language with
+                  its sources. It is a student research project, not a doctor.
+                </p>
+
+                <div className="welcome-group">
+                  <h2>Start with a question</h2>
+                  <div className="starters">
+                    {STARTERS.map((s) => (
+                      <button key={s} type="button" className="starter" onClick={() => { setText(s); textArea.current?.focus(); }}>
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {samples.length > 0 && (
+                  <div className="welcome-group">
+                    <h2>Or open a sample ECG from PTB-XL</h2>
+                    <div className="samples">
+                      {samples.filter((s) => s.file.endsWith(".npy")).map((s) => (
+                        <button key={s.file} type="button" className="sample" onClick={() => openSample(s)}>
+                          <BeatGlyph className="sample-glyph" />
+                          {s.true_label ? labelName(s.true_label) : s.file}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="transcript" aria-live="polite">
+                {turns.map((t) => (
+                  <Turn key={t.id} turn={t} onCite={cite} onRetry={t.error ? () => retry(t.id) : undefined} />
+                ))}
+                {pending && (
+                  <article className="turn turn-assistant">
+                    <header className="turn-meta">
+                      <span className="turn-who">CardioLLM</span>
+                    </header>
+                    <div className="turn-body">
+                      <MonitorLoader label={pending.label} startedAt={pending.startedAt} />
+                    </div>
+                  </article>
+                )}
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+
+          <form
+            className="composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send();
+            }}
+          >
+            {(ecg || vitals || attachError) && (
+              <div className="composer-attachments">
+                {ecg && (
+                  <span className="chip chip-live">
+                    <FileHeart size={15} aria-hidden="true" />
+                    {ecg.name}
+                    <label className="rate">
+                      <input
+                        type="number"
+                        min={50}
+                        max={2000}
+                        value={ecg.samplingRate}
+                        onChange={(e) => setEcg({ ...ecg, samplingRate: Number(e.target.value) || 100 })}
+                        aria-label="Sampling rate in hertz"
+                      />
+                      Hz
+                    </label>
+                    <button type="button" className="chip-x" onClick={() => setEcg(null)} aria-label="Remove ECG">
+                      <X size={14} />
+                    </button>
+                  </span>
+                )}
+                {vitals && (
+                  <span className="chip chip-live">
+                    <Gauge size={15} aria-hidden="true" />
+                    <button type="button" className="chip-edit" onClick={() => setVitalsOpen(true)}>
+                      {vitals.age} years, {vitals.systolic_bp}/{vitals.diastolic_bp} mmHg
+                    </button>
+                    <button type="button" className="chip-x" onClick={() => setVitals(null)} aria-label="Remove vitals">
+                      <X size={14} />
+                    </button>
+                  </span>
+                )}
+                {attachError && (
+                  <span className="attach-error" role="alert">
+                    {attachError}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="composer-box">
+              <label className="visually-hidden" htmlFor="message">
+                Message
+              </label>
+              <textarea
+                id="message"
+                ref={textArea}
+                rows={1}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={onKey}
+                placeholder={ecg ? DEFAULT_ECG_QUESTION : vitals ? DEFAULT_VITALS_QUESTION : "Ask a question about heart health"}
+              />
+              <div className="composer-tools">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept=".npy,.csv"
+                  hidden
+                  onChange={(e) => onFile(e.target.files?.[0])}
+                />
+                <button type="button" className="btn btn-tool" onClick={() => fileInput.current?.click()}>
+                  <Paperclip size={16} aria-hidden="true" /> ECG file
+                </button>
+                <button type="button" className="btn btn-tool" onClick={() => setVitalsOpen(true)}>
+                  <Gauge size={16} aria-hidden="true" /> Vitals
+                </button>
+                <button type="submit" className="btn btn-primary send" disabled={!canSend}>
+                  Send <SendHorizontal size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <p className="disclaimer">
+              Educational project, not a medical device. In an emergency, call your local emergency number.
+            </p>
+          </form>
+        </section>
+
+        <aside className={`sheet ${sheetOpen ? "is-open" : ""}`} aria-label="Patient sheet">
+          <PatientSheet
+            ecg={shownEcg ?? (ecg ? { signal: ecg.signal, name: ecg.name, samplingRate: ecg.samplingRate } : null)}
+            ecgFindings={ecgFindings}
+            risk={risk}
+            sources={sources}
+            highlight={highlight}
+            onClose={() => setSheetOpen(false)}
+          />
+        </aside>
+        {sheetOpen && <div className="scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
+      </main>
+
+      <VitalsDialog
+        open={vitalsOpen}
+        initial={vitals ?? lastVitals}
+        onClose={() => setVitalsOpen(false)}
+        onSave={(v) => {
+          setVitals(v);
+          setVitalsOpen(false);
+          textArea.current?.focus();
+        }}
+      />
+    </div>
+  );
+}

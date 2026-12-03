@@ -1,0 +1,89 @@
+import io
+import json
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+from cardiollm.config import settings
+from cardiollm.rag.indexer import load_chunks, parse_front_matter, split_text
+
+
+def test_split_text_respects_size():
+    text = "\n\n".join(["word " * 60] * 20)  # 20 paragraphs of ~300 chars
+    chunks = split_text(text, size=900, overlap=150)
+    assert len(chunks) > 1 and all(len(c) <= 900 for c in chunks)
+
+
+def test_front_matter_is_parsed():
+    meta, body = parse_front_matter("---\ntitle: AFib\nsource: AHA\nurl:\n---\nBody text")
+    assert meta == {"title": "AFib", "source": "AHA", "url": ""} and body == "Body text"
+
+
+def test_seed_knowledge_base_loads():
+    chunks = load_chunks(settings.kb_dir)
+    titles = {c.metadata["title"] for c in chunks}
+    assert "Atrial fibrillation (AFib)" in titles
+    assert all(c.text.strip() for c in chunks)
+
+
+def test_api_endpoints(monkeypatch):
+    from cardiollm.api import main
+    from tests.test_graph import make_bot
+
+    bot, _ = make_bot()
+    monkeypatch.setattr(main, "CardioAssistant", lambda: bot)
+    with TestClient(main.app) as client:
+        assert client.get("/health").json()["status"] == "ok"
+
+        vitals = {"age": 60, "sex": "male", "height_cm": 175, "weight_kg": 80, "systolic_bp": 140, "diastolic_bp": 90}
+        r = client.post("/chat", json={"message": "What is my risk?", "vitals": vitals}).json()
+        assert r["risk_findings"]["level"] == "higher"
+
+        buf = io.BytesIO()
+        np.save(buf, np.zeros((1000, 12), dtype=np.float32))
+        r = client.post(
+            "/chat/ecg",
+            files={"file": ("ecg.npy", buf.getvalue())},
+            data={"message": "Explain", "thread_id": r["thread_id"], "vitals": json.dumps(vitals)},
+        )
+        assert r.status_code == 200 and r.json()["ecg_findings"]["positive_labels"] == ["AFIB"]
+
+        bad = client.post("/chat/ecg", files={"file": ("ecg.txt", b"nope")}, data={"message": "x"})
+        assert bad.status_code == 422
+
+
+def test_sample_endpoints(monkeypatch, tmp_path):
+    from cardiollm.api import main
+    from tests.test_graph import make_bot
+
+    samples = tmp_path / "ecg" / "samples"
+    samples.mkdir(parents=True)
+    np.save(samples / "AFIB_ecg1.npy", np.zeros((1000, 12), dtype=np.float32))
+    (samples / "samples.json").write_text(json.dumps([{"file": "AFIB_ecg1.npy", "true_label": "AFIB"}]))
+    old = settings.ecg_model_path
+    object.__setattr__(settings, "ecg_model_path", tmp_path / "ecg" / "model.pt")
+    bot, _ = make_bot()
+    monkeypatch.setattr(main, "CardioAssistant", lambda: bot)
+    try:
+        with TestClient(main.app) as client:
+            assert client.get("/samples").json() == [{"file": "AFIB_ecg1.npy", "true_label": "AFIB", "sampling_rate": 100}]
+            r = client.get("/samples/AFIB_ecg1.npy")
+            assert r.status_code == 200 and np.load(io.BytesIO(r.content)).shape == (1000, 12)
+            assert client.get("/samples/..%2F..%2Fsecret.txt").status_code == 404
+            assert client.get("/samples/samples.json").status_code == 404
+    finally:
+        object.__setattr__(settings, "ecg_model_path", old)
+
+
+def test_cors_allows_local_frontend_on_any_port(monkeypatch):
+    from cardiollm.api import main
+    from tests.test_graph import make_bot
+
+    bot, _ = make_bot()
+    monkeypatch.setattr(main, "CardioAssistant", lambda: bot)
+    with TestClient(main.app) as client:
+        for origin in ["http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:5173"]:
+            r = client.get("/health", headers={"Origin": origin})
+            assert r.headers.get("access-control-allow-origin") == origin
+        r = client.get("/health", headers={"Origin": "https://evil.example.com"})
+        assert "access-control-allow-origin" not in r.headers

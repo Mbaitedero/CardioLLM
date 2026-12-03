@@ -1,0 +1,80 @@
+[
+  {
+    "file": "NORM_ecg9.npy",
+    "true_label": "NORM",
+    "ecg_id": 9,
+    "model_probabilities": {
+      "NORM": 0.983,
+      "MI": 0.007,
+      "STTC": 0.001,
+      "CD": 0.031,
+      "HYP": 0.001,
+      "AFIB": 0.0
+    }
+  },
+  {
+    "file": "MI_ecg63.npy",
+    "true_label": "MI",
+    "ecg_id": 63,
+    "model_probabilities": {
+      "NORM": 0.141,
+      "MI": 0.922,
+      "STTC": 0.001,
+      "CD": 0.045,
+      "HYP": 0.002,
+      "AFIB": 0.0
+    }
+  },
+  {
+    "file": "STTC_ecg116.npy",
+    "true_label": "STTC",
+    "ecg_id": 116,
+    "model_probabilities": {
+      "NORM": 0.332,
+      "MI": 0.032,
+      "STTC": 0.522,
+      "CD": 0.031,
+      "HYP": 0.004,
+      "AFIB": 0.0
+    }
+  },
+  {
+    "file": "CD_ecg157.npy",
+    "true_label": "CD",
+    "ecg_id": 157,
+    "model_probabilities": {
+      "NORM": 0.026,
+      "MI": 0.065,
+      "STTC": 0.155,
+      "CD": 0.979,
+      "HYP": 0.03,
+      "AFIB": 0.0
+    }
+  },
+  {
+    "file": "HYP_ecg2119.npy",
+    "true_label": "HYP",
+    "ecg_id": 2119,
+    "model_probabilities": {
+      "NORM": 0.563,
+      "MI": 0.095,
+      "STTC": 0.039,
+      "CD": 0.099,
+      "HYP": 0.362,
+      "AFIB": 0.001
+    }
+  },
+  {
+    "file": "AFIB_ecg7221.npy",
+    "true_label": "AFIB",
+    "ecg_id": 7221,
+    "model_probabilities": {
+      "NORM": 0.019,
+      "MI": 0.066,
+      "STTC": 0.781,
+      "CD": 0.155,
+      "HYP": 0.025,
+      "AFIB": 0.953
+    }
+  }
+]
