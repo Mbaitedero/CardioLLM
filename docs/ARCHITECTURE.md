@@ -229,7 +229,7 @@ LangGraph models the turn as a graph of small functions over a shared **state**.
 | `generate` | builds the prompt and calls the LLM | emergency |
 | `output_guard` | checks the answer for doses or definitive diagnoses | emergency |
 
-**Memory:** the graph is compiled with a checkpointer (in-memory `MemorySaver` by default) keyed by `thread_id`. The prompt includes only the last 10 messages (`HISTORY_MESSAGES`) to stay within the context window, but the findings persist regardless of history length. For persistence across server restarts, swap `MemorySaver` for LangGraph's SQLite checkpointer.
+**Memory and saved conversations:** the graph is compiled with LangGraph's **SQLite checkpointer**, keyed by `thread_id`, writing to `data/conversations.sqlite` (`CHAT_DB_PATH`). Every conversation therefore survives API restarts and can be reopened from the interface's sidebar, with its history, findings and ECG strip. A small table in the same file (`agent/threads.py`) stores each conversation's title (its first message, prefixed with the ECG file name when there is one) and dates, for the sidebar list. Each message carries metadata in `additional_kwargs` (time, attached ECG name and vitals; for answers, their sources, safety notes and emergency flag), so a reopened conversation shows everything under the right message. The uploaded ECG is kept as a 100 Hz copy (`ecg_strip`) so it can be redrawn. The prompt still includes only the last 10 messages (`HISTORY_MESSAGES`), but the findings persist regardless of history length. The terminal chat and the tests use an in-memory database.
 
 **Facade (`agent/assistant.py`):** `CardioAssistant.ask(thread_id, message, vitals=None, ecg_signal=None, sampling_rate=100)` runs one turn and returns a plain dict. The API, the terminal chat and the tests all use it.
 
@@ -239,7 +239,7 @@ Before the LLM: emergency patterns (chest pain, breathing difficulty, fainting, 
 
 ### 5.7 API (`src/cardiollm/api/`)
 
-FastAPI with five endpoints: `GET /health`, `POST /chat` (JSON), `POST /chat/ecg` (multipart upload), and `GET /samples` plus `GET /samples/{name}` for the demo ECGs. Models load once at startup; graph calls run in a thread pool so the server stays responsive. Request and response schemas are in `api/schemas.py` and documented in [API.md](API.md).
+FastAPI endpoints: `GET /health`, `POST /chat` (JSON), `POST /chat/ecg` (multipart upload), `GET /threads`, `GET /threads/{id}` and `DELETE /threads/{id}` for saved conversations, and `GET /samples` plus `GET /samples/{name}` for the demo ECGs. Models load once at startup; graph calls run in a thread pool so the server stays responsive. Request and response schemas are in `api/schemas.py` and documented in [API.md](API.md).
 
 ### 5.8 Web interface (`frontend/`)
 

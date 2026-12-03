@@ -1,7 +1,7 @@
 "use client";
 
 import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ClipboardList, FileHeart, Gauge, Paperclip, Plus, SendHorizontal, X } from "lucide-react";
+import { ClipboardList, FileHeart, Gauge, MessageSquarePlus, PanelLeft, Paperclip, SendHorizontal, X } from "lucide-react";
 import {
   API_URL,
   ChatResponse,
@@ -10,14 +10,20 @@ import {
   RiskFindings,
   Sample,
   Source,
+  ThreadDetail,
+  ThreadSummary,
   Vitals,
+  deleteThread,
   fetchSample,
   getHealth,
   getSamples,
+  getThread,
+  listThreads,
   sendMessage,
 } from "@/lib/api";
 import { EcgSignal, guessSamplingRate, parseEcg } from "@/lib/ecg";
 import { labelName } from "@/lib/labels";
+import History from "./History";
 import MonitorLoader, { BeatGlyph } from "./MonitorLoader";
 import PatientSheet, { ShownEcg } from "./PatientSheet";
 import Turn, { TurnData } from "./Turn";
@@ -42,6 +48,29 @@ const DEFAULT_VITALS_QUESTION = "What does my cardiovascular risk profile mean?"
 let idCounter = 0;
 const newId = () => `t${Date.now()}-${idCounter++}`;
 
+const isNarrow = () => typeof window !== "undefined" && window.innerWidth <= 1100;
+
+/** Rebuild the screen from a saved conversation returned by GET /threads/{id}. */
+function turnsFromThread(t: ThreadDetail): TurnData[] {
+  return t.messages.map((m, i) => {
+    const time = m.time ? Date.parse(m.time) : Date.parse(t.updated_at);
+    if (m.role === "user") {
+      return { id: `${t.thread_id}-${i}`, role: "user", text: m.text, time, ecgName: m.ecg_name ?? undefined, vitals: m.vitals ?? null };
+    }
+    const response: ChatResponse = {
+      thread_id: t.thread_id,
+      answer: m.text,
+      emergency: !!m.emergency,
+      ecg_findings: null,
+      risk_findings: null,
+      sources: m.sources ?? [],
+      safety_notes: m.safety_notes ?? [],
+      disclaimer: t.disclaimer,
+    };
+    return { id: `${t.thread_id}-${i}`, role: "assistant", text: m.text, time, response };
+  });
+}
+
 export default function CardioApp() {
   const [turns, setTurns] = useState<TurnData[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -61,6 +90,10 @@ export default function CardioApp() {
   const [highlight, setHighlight] = useState<number | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetFresh, setSheetFresh] = useState(false);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const textArea = useRef<HTMLTextAreaElement>(null);
@@ -71,9 +104,20 @@ export default function CardioApp() {
     getSamples().then(setSamples).catch(() => setSamples([]));
   }, []);
 
+  const refreshThreads = useCallback(() => {
+    listThreads()
+      .then((t) => {
+        setThreads(t);
+        setHistoryError(null);
+      })
+      .catch(() => setHistoryError("Saved conversations are unavailable while the API is unreachable."));
+  }, []);
+
   useEffect(() => {
     refreshHealth();
-  }, [refreshHealth]);
+    refreshThreads();
+    setHistoryOpen(!isNarrow());
+  }, [refreshHealth, refreshThreads]);
 
   useEffect(() => {
     // A new answer is shown from its first line; anything else scrolls to the bottom.
@@ -136,6 +180,7 @@ export default function CardioApp() {
       const r = await sendMessage(payload);
       applyResponse(r);
       setTurns((t) => [...t.filter((x) => x.id !== assistantId), { id: assistantId, role: "assistant", text: r.answer, time: Date.now(), response: r }]);
+      refreshThreads();
     } catch (e) {
       setTurns((t) => [
         ...t.filter((x) => x.id !== assistantId),
@@ -184,6 +229,7 @@ export default function CardioApp() {
   };
 
   const reset = () => {
+    if (isNarrow()) setHistoryOpen(false);
     setTurns([]);
     setThreadId(null);
     setShownEcg(null);
@@ -194,6 +240,54 @@ export default function CardioApp() {
     setVitals(null);
     setText("");
     setSheetFresh(false);
+  };
+
+  const openThread = async (id: string) => {
+    if (pending || opening) return;
+    if (id === threadId) {
+      if (isNarrow()) setHistoryOpen(false);
+      return;
+    }
+    setOpening(true);
+    try {
+      const t = await getThread(id);
+      setTurns(turnsFromThread(t));
+      setThreadId(t.thread_id);
+      setEcgFindings(t.ecg_findings);
+      setRisk(t.risk_findings);
+      const lastAnswer = [...t.messages].reverse().find((m) => m.role === "assistant");
+      setSources(lastAnswer?.sources ?? []);
+      setHighlight(null);
+      setShownEcg(
+        t.ecg_strip
+          ? {
+              name: t.ecg_strip.name,
+              samplingRate: t.ecg_strip.sampling_rate,
+              signal: { leads: t.ecg_strip.leads.map((l) => Float32Array.from(l)), samples: t.ecg_strip.leads[0]?.length ?? 0 },
+            }
+          : null,
+      );
+      setEcg(null);
+      setVitals(null);
+      setText("");
+      setSheetFresh(false);
+      if (isNarrow()) setHistoryOpen(false);
+    } catch (e) {
+      setHistoryError((e as Error).message);
+      refreshThreads();
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const removeThread = async (id: string) => {
+    try {
+      await deleteThread(id);
+      if (id === threadId) reset();
+    } catch (e) {
+      setHistoryError((e as Error).message);
+    }
+    refreshThreads();
   };
 
   const cite = (n: number) => {
@@ -214,6 +308,15 @@ export default function CardioApp() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
+          <button
+            type="button"
+            className="icon-btn history-toggle"
+            onClick={() => setHistoryOpen((o) => !o)}
+            aria-label={historyOpen ? "Hide conversations" : "Show conversations"}
+            aria-expanded={historyOpen}
+          >
+            <PanelLeft size={20} />
+          </button>
           <BeatGlyph className="brand-glyph" />
           <span className="brand-name">CardioLLM</span>
         </div>
@@ -240,12 +343,26 @@ export default function CardioApp() {
             {sheetFresh && <span className="fresh" aria-label="updated" />}
           </button>
           <button type="button" className="btn btn-quiet" onClick={reset} disabled={!!pending}>
-            <Plus size={17} aria-hidden="true" /> <span className="btn-label">New conversation</span>
+            <MessageSquarePlus size={17} aria-hidden="true" /> <span className="btn-label">New chat</span>
           </button>
         </div>
       </header>
 
-      <main className="workspace">
+      <main className={`workspace ${historyOpen ? "with-history" : ""}`}>
+        <aside className={`history ${historyOpen ? "is-open" : ""}`} aria-label="Saved conversations">
+          <History
+            threads={threads}
+            activeId={threadId}
+            busy={!!pending || opening}
+            error={historyError}
+            onNew={reset}
+            onOpen={openThread}
+            onDelete={removeThread}
+            onClose={() => setHistoryOpen(false)}
+          />
+        </aside>
+        {historyOpen && <div className="scrim scrim-history" onClick={() => setHistoryOpen(false)} aria-hidden="true" />}
+
         <section className="conversation" aria-label="Conversation">
           <div className="scroll">
             {turns.length === 0 ? (

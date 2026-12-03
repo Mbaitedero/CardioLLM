@@ -20,13 +20,14 @@ npm run dev        # development, with hot reload
 
 Open http://localhost:3000.
 
-For a faster production version: `npm run build`, then `npm start`. If the API is not on `http://127.0.0.1:8000`, copy `.env.local.example` to `.env.local` and change `NEXT_PUBLIC_API_URL`.
+For a faster production version: `npm run build`, then `npm start`. If the API is not on `http://127.0.0.1:8000`, create a file `frontend/.env.local` containing `NEXT_PUBLIC_API_URL=http://your-host:8000`, then restart `npm run dev`.
 
 ## What is on screen
 
 | Area | What it does |
 |---|---|
-| Top bar | Shows which models the API has loaded (`GET /health`); turns red with the start command when the API is not reachable. "New conversation" starts a new thread. |
+| Top bar | Shows which models the API has loaded (`GET /health`); turns red with the start command when the API is not reachable. The panel button shows or hides the conversation list; "New chat" starts a new conversation. |
+| Conversation list (left) | Every saved conversation, grouped by Today, Yesterday, Previous 7 days and Older (`GET /threads`). Click one to reopen it exactly as it was, with its ECG strip, findings and sources (`GET /threads/{id}`). The bin icon asks for confirmation before deleting (`DELETE /threads/{id}`). On narrow screens it becomes a drawer. |
 | Welcome | Three starter questions, and one-click sample ECGs (`GET /samples`, files exported by notebook 01). |
 | Conversation | Transcript in two voices: the user in Familjen Grotesk, CardioLLM in Newsreader (serif), like a written clinical note. Citations `[1]` become chips that open the matching source. Emergencies render as a red alert; safety notes as amber callouts. |
 | Waiting state | A heart monitor trace sweeps while the model works, with elapsed seconds, because answers take 30 to 90 s on a CPU. |
@@ -52,7 +53,8 @@ app/
   globals.css       the whole design system (tokens, layout, components, responsive rules)
   icon.svg          favicon
 components/
-  CardioApp.tsx     state, layout, sending messages, composer, welcome screen
+  CardioApp.tsx     state, layout, sending messages, opening saved conversations, composer, welcome screen
+  History.tsx       conversation list (left sidebar): new chat, reopen, delete with confirmation
   Turn.tsx          one message: markdown answer, citations, emergency, safety notes, errors
   PatientSheet.tsx  right panel: ECG strip, findings, risk, sources
   EcgStrip.tsx      draws the ECG to scale on ECG paper (SVG, units are millimetres)

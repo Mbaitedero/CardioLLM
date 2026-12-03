@@ -87,6 +87,9 @@ class Settings:
     llm_reasoning_effort: str = field(default_factory=lambda: os.getenv("LLM_REASONING_EFFORT", ""))
     history_messages: int = field(default_factory=lambda: _int("HISTORY_MESSAGES", 10))
 
+    # Conversation history (LangGraph checkpoints + list of conversations), on this machine only
+    chat_db_path: Path = field(default_factory=lambda: _path("CHAT_DB_PATH", "data/conversations.sqlite"))
+
     # Safety
     emergency_number: str = field(default_factory=lambda: os.getenv("EMERGENCY_NUMBER", "your local emergency number"))
 

@@ -155,7 +155,7 @@ Comment fonctionne la recherche (c'est là qu'interviennent les TP, voir `docs/T
 
 ### 3.8 LangGraph
 
-Une bibliothèque qui construit une application LLM sous la forme d'un **graphe de petites étapes** partageant un **état** (un dictionnaire). Chaque étape lit l'état et ne renvoie que ce qu'elle modifie. Un **checkpointer** enregistre l'état de chaque conversation sous un `thread_id` : c'est ainsi que CardioLLM se souvient des résultats de l'ECG d'un tour à l'autre.
+Une bibliothèque qui construit une application LLM sous la forme d'un **graphe de petites étapes** partageant un **état** (un dictionnaire). Chaque étape lit l'état et ne renvoie que ce qu'elle modifie. Un **checkpointer** enregistre l'état de chaque conversation sous un `thread_id` : c'est ainsi que CardioLLM se souvient des résultats de l'ECG d'un tour à l'autre. Le nôtre écrit dans un fichier SQLite (`data/conversations.sqlite`) : les conversations survivent aux redémarrages et apparaissent dans la barre latérale de l'interface, comme l'historique de ChatGPT.
 
 ### 3.9 FastAPI et Next.js
 
@@ -181,6 +181,8 @@ L'utilisateur envoie l'exemple de fibrillation atriale et demande « What does m
 4. **Retour au navigateur :** l'API renvoie la réponse, les résultats, les sources, les notes de sécurité et l'avertissement. L'interface affiche la réponse (les citations deviennent des pastilles cliquables) et met à jour la fiche patient.
 
 5. **Tour suivant,** « Is that dangerous? » : aucun fichier n'est envoyé. LangGraph recharge l'état sauvegardé pour le même `thread_id` : `ecg_findings` est toujours là et repart dans le prompt.
+
+6. **Rouvrir plus tard :** la barre latérale liste les conversations enregistrées (`GET /threads`). Cliquer sur l'une d'elles appelle `GET /threads/{id}` (`CardioAssistant.get_thread`), qui renvoie les messages avec leurs sources, les résultats et une copie de l'ECG à 100 Hz : l'écran est exactement comme avant. « New chat » démarre un nouveau `thread_id` sans rien supprimer.
 
 **Chemin d'urgence :** si `input_guard` détecte une urgence, le graphe va directement au nœud `emergency`, qui renvoie un texte fixe et s'arrête. Le LLM n'est jamais appelé : la réponse est instantanée, et elle ne peut ni se tromper ni être contestée.
 
@@ -246,6 +248,7 @@ project/
 │   └── chat.py            chat en terminal
 ├── frontend/              interface web (Next.js)
 ├── data/knowledge_base/   documents dans lesquels l'assistant cherche
+├── data/conversations.sqlite   conversations enregistrées (créé au premier usage, hors git)
 ├── models/                modèles ECG et risque entraînés, ECG de démonstration
 ├── results/               métriques et figures issues des notebooks
 └── tests/                 45 tests automatiques
@@ -257,6 +260,7 @@ project/
 | Changer le comportement de l'assistant | modifier `SYSTEM_PROMPT` dans `src/cardiollm/llm/prompts.py` (et sa copie dans le notebook 03 en cas de ré-entraînement) |
 | Passer de Groq au modèle local affiné | `.env` : les lignes Groq ou les lignes Ollama (les deux y sont, un groupe est commenté) |
 | Accélérer les réponses en local | `.env` : `LLM_MODEL=llama3.2`, ou `LLM_MAX_TOKENS=400`, ou `RAG_TOP_K=3` |
+| Supprimer toutes les conversations enregistrées | arrêter l'API et supprimer `data/conversations.sqlite` (ou les supprimer une par une dans la barre latérale) |
 | Changer les règles d'urgence | `src/cardiollm/safety/guardrails.py`, puis ajouter des cas dans `tests/test_safety.py` |
 | Changer l'apparence de l'interface | `frontend/app/globals.css` (toutes les couleurs et polices sont des variables en haut du fichier) |
 | Changer l'architecture du modèle d'ECG | `src/cardiollm/ecg/model.py` **et** le notebook 01 (ils doivent rester identiques), puis ré-entraîner |
@@ -293,7 +297,7 @@ Dites-les avant que le jury ne le fasse : cela montre de la maturité.
 - **Le score de risque** est relatif au jeu de données, ce n'est pas un risque clinique à 10 ans.
 - **Les règles de sécurité par expressions régulières** ratent les paraphrases et les autres langues, et se déclenchent parfois sur des messages anodins (volontairement : nous préférons les fausses alertes).
 - **Le LLM** peut encore produire des affirmations fausses ; la recherche et les citations réduisent ce risque sans le supprimer.
-- **Confidentialité :** en mode local, rien ne quitte la machine ; avec Groq, la conversation et les résultats sont envoyés aux serveurs de Groq. Les fichiers envoyés ne sont jamais écrits sur le disque.
+- **Confidentialité :** en mode local, rien ne quitte la machine ; avec Groq, la conversation et les résultats sont envoyés aux serveurs de Groq. Les conversations sont enregistrées sans chiffrement dans `data/conversations.sqlite`, sur la machine qui fait tourner l'API (exclu de git, supprimables depuis la barre latérale), et il n'y a pas de comptes utilisateurs.
 - **Base de connaissances :** les documents actuels sont des notes de départ rédigées par l'équipe ; pour un usage réel, il faut les remplacer par des sources officielles (ESC, AHA, OMS).
 
 Plus de détails dans `docs/SAFETY.md`.
@@ -333,7 +337,7 @@ Pour chaque label, la valeur qui maximise le F1 sur le fold de validation, jamai
 Les superclasses de PTB-XL décrivent la morphologie (les formes), pas le rythme. La fibrillation atriale est le trouble du rythme soutenu le plus fréquent et un facteur majeur d'AVC : un assistant de cardiologie incapable de la détecter manquerait un cas d'usage essentiel. C'est finalement notre meilleur label (AUROC 0,976).
 
 **« Et la confidentialité des données ? »**
-Les fichiers envoyés restent en mémoire et ne sont jamais écrits sur le disque. En mode local, rien ne quitte l'ordinateur. En mode Groq, la conversation est envoyée à Groq ; un déploiement réel exigerait le consentement et le respect du RGPD et de la loi marocaine 09-08.
+Les conversations sont enregistrées uniquement sur la machine qui fait tourner l'API, dans un fichier SQLite local ignoré par git, et l'utilisateur peut supprimer n'importe quelle conversation depuis la barre latérale. En mode local, rien ne quitte l'ordinateur. En mode Groq, la conversation est envoyée à Groq. Un déploiement réel exigerait des comptes utilisateurs, le consentement, le chiffrement, une durée de conservation limitée et le respect du RGPD et de la loi marocaine 09-08.
 
 **« Que feriez-vous ensuite ? »**
 Lancer l'évaluation par LLM juge et le jeu de tests de sécurité ; remplacer les notes de départ par des sources officielles ; affiner le modèle 3B pour des réponses locales plus rapides ; entraîner avec des dialogues ancrés qui contiennent des résultats et des citations ; et l'objectif bonus de bout en bout (une couche de projection de l'ECG vers le LLM).

@@ -98,6 +98,10 @@ button {
   min-height: 0;
 }
 
+.workspace.with-history {
+  grid-template-columns: 272px minmax(0, 1fr) 452px;
+}
+
 .conversation {
   display: flex;
   flex-direction: column;
@@ -739,6 +743,190 @@ button {
   color: var(--muted);
 }
 
+/* Conversation history (left) */
+
+.history {
+  display: none;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.history.is-open {
+  display: block;
+}
+
+.history-inner {
+  padding: 16px 12px 28px;
+}
+
+.history-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.new-chat {
+  flex: 1;
+  justify-content: center;
+  border-color: var(--rule);
+  background: var(--white);
+}
+
+.new-chat:not(:disabled):hover {
+  border-color: var(--oxblood);
+  color: var(--oxblood);
+}
+
+.history-close {
+  display: none;
+}
+
+.history-toggle {
+  margin-right: 2px;
+}
+
+.history-note {
+  margin: 14px 8px 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.history-group h2 {
+  margin: 18px 10px 6px;
+  font-size: 12.8px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.history-group ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+}
+
+.history-item:hover,
+.history-item:focus-within {
+  background: var(--oxblood-tint);
+}
+
+.history-item.is-active {
+  background: var(--sheet);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.history-open {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+  border: 0;
+  padding: 8px 36px 8px 10px;
+  background: transparent;
+  text-align: left;
+}
+
+.history-open:disabled {
+  cursor: default;
+}
+
+.history-title {
+  overflow: hidden;
+  font-size: 14.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.is-active .history-title {
+  font-weight: 640;
+}
+
+.history-time {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.history-delete {
+  position: absolute;
+  right: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.history-item:hover .history-delete,
+.history-item:focus-within .history-delete,
+.history-item.is-active .history-delete {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .history-delete {
+    opacity: 1;
+  }
+}
+
+.history-delete:hover {
+  background: var(--white);
+  color: var(--alarm);
+}
+
+.history-confirm {
+  position: absolute;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.is-confirming .history-open {
+  padding-right: 104px;
+}
+
+.confirm-delete {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 11px;
+  background: var(--alarm);
+  color: var(--white);
+  font-size: 13px;
+  font-weight: 620;
+}
+
+.confirm-cancel {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+.confirm-cancel:hover {
+  background: var(--white);
+}
+
 /* Patient sheet */
 
 .sheet {
@@ -1190,13 +1378,55 @@ button {
     grid-template-columns: minmax(0, 1fr) 400px;
   }
 
+  .workspace.with-history {
+    grid-template-columns: 248px minmax(0, 1fr) 400px;
+  }
+
   .status {
     gap: 14px;
   }
 }
 
+@media (max-width: 1100px) {
+  .workspace.with-history {
+    grid-template-columns: minmax(0, 1fr) 400px;
+  }
+
+  .history {
+    display: block;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    width: min(320px, 88vw);
+    border-right: 0;
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition: transform 240ms ease, visibility 0s 240ms;
+  }
+
+  .history.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    box-shadow: 18px 0 40px rgba(26, 34, 56, 0.16);
+    transition: transform 240ms ease;
+  }
+
+  .history-close {
+    display: inline-grid;
+  }
+
+  .scrim-history {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(26, 34, 56, 0.32);
+  }
+}
+
 @media (max-width: 960px) {
-  .workspace {
+  .workspace,
+  .workspace.with-history {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1312,6 +1542,7 @@ button {
   }
 
   .sheet,
+  .history,
   .btn,
   .starter,
   .sources li {

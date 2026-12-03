@@ -7,6 +7,9 @@ Endpoints
     GET  /health      which components are loaded
     POST /chat        text message, optional vitals (JSON)
     POST /chat/ecg    text message + ECG file upload (multipart form)
+    GET  /threads     saved conversations, newest first (for the sidebar)
+    GET  /threads/{id}     one conversation: messages, findings, ECG strip
+    DELETE /threads/{id}   delete one conversation
     GET  /samples     demo ECG files exported by notebook 01 (models/ecg/samples/)
     GET  /samples/{name}   download one demo ECG file
 """
@@ -36,7 +39,8 @@ state: dict = {}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    state["assistant"] = CardioAssistant()  # loads models once at startup
+    # Loads models once at startup; conversations are saved in data/conversations.sqlite
+    state["assistant"] = CardioAssistant(db_path=settings.chat_db_path)
     yield
     state.clear()
 
@@ -88,7 +92,28 @@ async def chat_ecg(
             vitals_dict = PatientVitals(**json.loads(vitals)).model_dump()
         except (ValueError, ValidationError) as exc:
             raise HTTPException(422, f"Invalid vitals: {exc}") from exc
-    return await run_in_threadpool(_assistant().ask, thread_id, message, vitals_dict, signal, sampling_rate)
+    return await run_in_threadpool(
+        _assistant().ask, thread_id, message, vitals_dict, signal, sampling_rate, file.filename or "ECG"
+    )
+
+
+@app.get("/threads")
+def list_threads() -> list[dict]:
+    return _assistant().list_threads()
+
+
+@app.get("/threads/{thread_id}")
+def get_thread(thread_id: str) -> dict:
+    thread = _assistant().get_thread(thread_id)
+    if thread is None:
+        raise HTTPException(404, "Conversation not found.")
+    return thread
+
+
+@app.delete("/threads/{thread_id}", status_code=204)
+def delete_thread(thread_id: str) -> None:
+    if not _assistant().delete_thread(thread_id):
+        raise HTTPException(404, "Conversation not found.")
 
 
 def _samples_dir():

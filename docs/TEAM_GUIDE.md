@@ -155,7 +155,7 @@ How the search works (this is where the TPs come in, see `docs/TEXT_REPRESENTATI
 
 ### 3.8 LangGraph
 
-A library for building LLM applications as a **graph of small steps** that share a **state** (a dictionary). Each step reads the state and returns only what it changes. A **checkpointer** saves the state of each conversation under a `thread_id`, which is how CardioLLM remembers the ECG findings across turns.
+A library for building LLM applications as a **graph of small steps** that share a **state** (a dictionary). Each step reads the state and returns only what it changes. A **checkpointer** saves the state of each conversation under a `thread_id`, which is how CardioLLM remembers the ECG findings across turns. Ours writes to a SQLite file (`data/conversations.sqlite`), so conversations survive restarts and appear in the interface's sidebar, like ChatGPT's chat history.
 
 ### 3.9 FastAPI and Next.js
 
@@ -181,6 +181,8 @@ The user uploads the AFib sample and asks "What does my ECG show?". Here is exac
 4. **Back to the browser:** the API returns the answer, the findings, the sources, the safety notes and the disclaimer. The interface renders the answer (citations become clickable chips) and updates the patient sheet.
 
 5. **Next turn,** "Is that dangerous?": no file is sent. LangGraph reloads the saved state for the same `thread_id`, so `ecg_findings` are still there and go into the prompt again.
+
+6. **Reopening later:** the sidebar lists saved conversations (`GET /threads`). Clicking one calls `GET /threads/{id}` (`CardioAssistant.get_thread`), which returns the messages with their sources, the findings and a 100 Hz copy of the ECG, so the screen looks exactly as it did. "New chat" starts a new `thread_id` without deleting anything.
 
 **Emergency path:** if `input_guard` detects an emergency, the graph goes straight to the `emergency` node, which returns a fixed text and ends. The LLM is never called, so the answer is instant and cannot be wrong or argued with.
 
@@ -246,6 +248,7 @@ project/
 │   └── chat.py            terminal chat
 ├── frontend/              web interface (Next.js)
 ├── data/knowledge_base/   documents the assistant searches
+├── data/conversations.sqlite   saved conversations (created on first use, not in git)
 ├── models/                trained ECG and risk models, demo ECGs
 ├── results/               metrics and figures from the notebooks
 └── tests/                 45 automated tests
@@ -257,6 +260,7 @@ project/
 | Change how the assistant behaves | edit `SYSTEM_PROMPT` in `src/cardiollm/llm/prompts.py` (and the copy in notebook 03 if you retrain) |
 | Switch between Groq and the local fine-tuned model | `.env`: the Groq lines or the Ollama lines (both are there, one set commented out) |
 | Make local answers faster | `.env`: `LLM_MODEL=llama3.2`, or `LLM_MAX_TOKENS=400`, or `RAG_TOP_K=3` |
+| Delete all saved conversations | stop the API and delete `data/conversations.sqlite` (or delete them one by one in the sidebar) |
 | Change the emergency rules | `src/cardiollm/safety/guardrails.py`, then add cases to `tests/test_safety.py` |
 | Change the look of the interface | `frontend/app/globals.css` (all colours and fonts are variables at the top) |
 | Change the ECG model architecture | `src/cardiollm/ecg/model.py` **and** notebook 01 (they must stay identical), then retrain |
@@ -293,7 +297,7 @@ Say these before the jury does; it shows maturity.
 - **Risk score** is dataset-relative, not a clinical 10-year risk.
 - **Regex safety rules** miss paraphrases and other languages, and sometimes fire on harmless messages (by design, we prefer false alarms).
 - **LLM** can still produce wrong statements; retrieval and citations reduce this but do not remove it.
-- **Privacy:** in local mode nothing leaves the machine; with Groq, the conversation and findings are sent to Groq's servers. Uploads are never written to disk.
+- **Privacy:** in local mode nothing leaves the machine; with Groq, the conversation and findings are sent to Groq's servers. Conversations are saved unencrypted in `data/conversations.sqlite` on the machine running the API (excluded from git, deletable from the sidebar), and there are no user accounts.
 - **Knowledge base:** the current documents are team-written seed notes; for real use they must be replaced by official sources (ESC, AHA, WHO).
 
 More in `docs/SAFETY.md`.
@@ -333,7 +337,7 @@ Per label, the value maximising F1 on the validation fold, never on test. Rare l
 The PTB-XL superclasses describe morphology (shapes), not rhythm. AFib is the most common sustained arrhythmia and a major stroke risk, so a cardiology assistant that cannot detect it would miss a key use case. It turned out to be our best label (AUROC 0.976).
 
 **"What about data privacy?"**
-Uploads stay in memory and are never written to disk. In local mode nothing leaves the computer. In Groq mode the conversation goes to Groq; a real deployment would need consent and compliance with GDPR and Moroccan law 09-08.
+Conversations are saved only on the machine running the API, in a local SQLite file that git ignores, and the user can delete any conversation from the sidebar. In local mode nothing leaves the computer. In Groq mode the conversation goes to Groq. A real deployment would need user accounts, consent, encryption, a retention limit and compliance with GDPR and Moroccan law 09-08.
 
 **"What would you do next?"**
 Run the LLM-judge evaluation and the safety test set; replace the seed notes with official sources; fine-tune the 3B model for faster local answers; train with grounded dialogues that include findings and citations; and the end-to-end stretch goal (an ECG projection layer into the LLM).

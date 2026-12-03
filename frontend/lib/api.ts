@@ -121,3 +121,48 @@ export async function sendMessage(args: {
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
 }
+
+// Saved conversations (ChatGPT-style sidebar)
+
+export interface ThreadSummary {
+  thread_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ThreadMessage {
+  role: "user" | "assistant";
+  text: string;
+  time: string | null;
+  ecg_name?: string | null;
+  vitals?: Vitals | null;
+  emergency?: boolean;
+  sources?: Source[];
+  safety_notes?: string[];
+}
+
+export interface ThreadDetail extends ThreadSummary {
+  messages: ThreadMessage[];
+  ecg_findings: EcgFindings | null;
+  risk_findings: RiskFindings | null;
+  ecg_strip: { name: string; sampling_rate: number; leads: number[][] } | null;
+  disclaimer: string;
+}
+
+export async function listThreads(): Promise<ThreadSummary[]> {
+  const res = await fetch(`${API_URL}/threads`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function getThread(id: string): Promise<ThreadDetail> {
+  const res = await fetch(`${API_URL}/threads/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
+export async function deleteThread(id: string): Promise<void> {
+  const res = await fetch(`${API_URL}/threads/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new Error(await readError(res));
+}

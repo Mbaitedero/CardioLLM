@@ -10,7 +10,7 @@ Interactive documentation (try every endpoint from the browser): http://127.0.0.
 
 ## Conversations
 
-Every response contains a `thread_id`. Send it back with the next message to continue the same conversation: the assistant then remembers the chat history and the latest ECG and risk findings. Omit it to start a new conversation. Conversations live in server memory and are lost when the server restarts.
+Every response contains a `thread_id`. Send it back with the next message to continue the same conversation: the assistant then remembers the chat history and the latest ECG and risk findings. Omit it to start a new conversation. Conversations are saved in `data/conversations.sqlite` on the machine running the API, so they survive restarts; list, reopen and delete them with the `/threads` endpoints below.
 
 ## `GET /health`
 
@@ -67,6 +67,31 @@ Message plus an ECG file. Content type `multipart/form-data`.
 **ECG file format:** 12 leads in the standard order `I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6`, values in millivolts. Shape `(samples, 12)` or `(12, samples)`. CSV: one row per sample, header optional. Any length and sampling rate are accepted: the signal is resampled to 100 Hz and cropped or padded to 10 seconds. Ready-made examples are exported by notebook 01 to `models/ecg/samples/`.
 
 Errors: `422` if the file cannot be read as a 12-lead ECG or the vitals are invalid, `413` if the file is too large.
+
+## `GET /threads`
+
+Saved conversations, most recently updated first. The title is the first message (prefixed with the ECG file name when one was attached).
+
+```json
+[{"thread_id": "3f2c9e...", "title": "AFIB_ecg7221.npy: Please explain my ECG.", "created_at": "2026-12-03T13:41:02.123456+00:00", "updated_at": "2026-12-03T13:42:10.654321+00:00"}]
+```
+
+## `GET /threads/{thread_id}`
+
+Everything needed to reopen a conversation: the same fields as above, plus
+
+| Field | Content |
+|---|---|
+| `messages` | `[{role, text, time, ecg_name?, vitals?}]` for the user, `[{role, text, time, emergency, sources, safety_notes}]` for the assistant |
+| `ecg_findings`, `risk_findings` | latest results in this conversation, or `null` |
+| `ecg_strip` | the last uploaded ECG resampled to 100 Hz: `{name, sampling_rate: 100, leads: [12 lists of 1000 values in mV]}`, or `null` |
+| `disclaimer` | as in chat responses |
+
+`404` if the conversation does not exist.
+
+## `DELETE /threads/{thread_id}`
+
+Deletes the conversation and its saved state. `204` on success, `404` if it does not exist.
 
 ## `GET /samples` and `GET /samples/{name}`
 

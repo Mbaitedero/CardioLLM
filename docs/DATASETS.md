@@ -72,4 +72,4 @@ Every dataset used by CardioLLM, why we use it, how we process it, and what to c
 
 ## 6. Data protection
 
-All datasets are public and de-identified. Data uploaded by users at runtime (ECGs, vitals) stays in the server's memory for the conversation and is not written to disk. If the project is ever deployed beyond a demo, uploads would be health data under GDPR and Moroccan law 09-08 and would need consent, minimisation and secure storage.
+All datasets are public and de-identified. Conversations, including the vitals users enter and a 100 Hz copy of uploaded ECGs, are saved in `data/conversations.sqlite` on the machine running the API, so they can be reopened later. That file is excluded from git, and any conversation can be deleted from the interface. If the project is ever deployed beyond a demo, uploads would be health data under GDPR and Moroccan law 09-08 and would need consent, minimisation and secure storage.

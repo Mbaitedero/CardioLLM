@@ -40,7 +40,7 @@ def main() -> None:
     bot = CardioAssistant()
     print("CardioLLM terminal chat. Components:", json.dumps(bot.services.status()))
     print("Commands: /ecg <path> [rate], /vitals, /new, /quit\n")
-    thread, ecg, rate, vitals = uuid.uuid4().hex, None, 100, None
+    thread, ecg, rate, vitals, ecg_name = uuid.uuid4().hex, None, 100, None, "ECG"
     while True:
         text = input("you > ").strip()
         if not text:
@@ -56,6 +56,7 @@ def main() -> None:
             try:
                 path = Path(parts[1])
                 ecg = load_ecg_bytes(path.read_bytes(), path.name)
+                ecg_name = path.name
                 rate = int(parts[2]) if len(parts) > 2 else 100
                 print(f"(ECG {path.name} attached to your next message, {rate} Hz)\n")
             except (IndexError, OSError, ECGFormatError, ValueError) as exc:
@@ -65,7 +66,7 @@ def main() -> None:
             vitals = _ask_vitals()
             print("(vitals attached to your next message)\n")
             continue
-        r = bot.ask(thread, text, vitals=vitals, ecg_signal=ecg, sampling_rate=rate)
+        r = bot.ask(thread, text, vitals=vitals, ecg_signal=ecg, sampling_rate=rate, ecg_name=ecg_name)
         ecg, vitals = None, None
         print("\ncardiollm >", r["answer"])
         for s in r["sources"]:

@@ -33,13 +33,13 @@ A fixed message is instant (no LLM latency), cannot hallucinate, and cannot be a
 - **ECG model scope:** six labels from 10 s recordings; trained on one population; can be confidently wrong, especially on noisy or differently recorded signals (smartwatch single-lead ECGs are not supported).
 - **Risk score:** relative to a balanced dataset, not a clinical risk score.
 - **LLM:** an 8B model can still produce plausible but wrong statements, or ignore a retrieved passage.
-- **Memory:** conversations are held in memory only; there is no authentication.
+- **Saved conversations:** stored unencrypted in `data/conversations.sqlite` on the machine running the API, and there is no authentication: anyone who can open the interface on that machine can read them.
 
 ## 5. Ethics
 
 - **Bias:** PTB-XL is from Germany (1989 to 1996) and the risk dataset's origin is not fully documented. Performance may differ by sex, age and ethnicity. Report per-subgroup metrics where the data allows (PTB-XL includes age and sex).
 - **Automation bias:** users may over-trust a confident interface. The UI should show probabilities, sources and the disclaimer, and avoid alarming colours except for real emergencies.
-- **Privacy:** uploads are processed in memory and not stored. A real deployment would need consent, data minimisation, encryption and compliance with GDPR and Moroccan law 09-08.
+- **Privacy:** conversations (messages, vitals, a 100 Hz copy of the ECG) are saved locally so they can be reopened; the file is excluded from git and each conversation can be deleted from the sidebar. With Groq, messages and findings are also sent to Groq's servers. A real deployment would need user accounts, consent, data minimisation, encryption at rest, a retention limit and compliance with GDPR and Moroccan law 09-08.
 - **Regulation:** software that interprets ECGs for clinical decisions is a medical device (EU MDR class IIa or higher). CardioLLM is not certified and must be presented as an educational prototype.
 
 ## 6. How we test safety

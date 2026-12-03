@@ -30,10 +30,12 @@ from langgraph.graph import END, START, StateGraph
 
 from ..config import settings
 from ..ecg.labels import ECG_LABEL_DESCRIPTIONS
+from ..ecg.preprocessing import to_model_input
 from ..llm import LLMError, build_system_message
 from ..safety import check_output, detect_emergency, emergency_message
 from .services import Services
 from .state import CardioState
+from .threads import now_iso
 
 log = logging.getLogger(__name__)
 
@@ -58,12 +60,25 @@ def build_graph(services: Services, checkpointer=None):
         return {"emergency": result.emergency, "emergency_categories": result.categories, "safety_notes": []}
 
     def emergency(state: CardioState) -> dict:
-        return {"messages": [AIMessage(emergency_message(state.get("emergency_categories", [])))], "retrieved": []}
+        msg = AIMessage(
+            emergency_message(state.get("emergency_categories", [])),
+            additional_kwargs={"emergency": True, "sources": [], "safety_notes": [], "time": now_iso()},
+        )
+        return {"messages": [msg], "retrieved": []}
 
     def run_tools(state: CardioState) -> dict:
         updates: dict = {}
         ecg_in = state.get("ecg_input")
         if ecg_in:
+            try:  # keep a 100 Hz copy so the conversation can be reopened with its ECG drawn
+                strip = to_model_input(np.asarray(ecg_in["signal"], dtype=np.float32), int(ecg_in.get("sampling_rate", 100)))
+                updates["ecg_strip"] = {
+                    "name": ecg_in.get("name", "ECG"),
+                    "sampling_rate": 100,
+                    "leads": np.round(strip, 3).tolist(),
+                }
+            except Exception:
+                log.warning("Could not store the ECG strip", exc_info=True)
             if services.ecg is None:
                 updates["ecg_findings"] = {"summary": "An ECG was uploaded but the ECG model is not available.", "error": True}
             else:
@@ -108,7 +123,19 @@ def build_graph(services: Services, checkpointer=None):
 
     def output_guard(state: CardioState) -> dict:
         last = state["messages"][-1]
-        return {"safety_notes": check_output(str(last.content))}
+        notes = check_output(str(last.content))
+        sources = [
+            {"n": i, "title": p["title"], "source": p["source"], "url": p.get("url", ""), "score": p.get("score")}
+            for i, p in enumerate(state.get("retrieved", []), 1)
+        ]
+        # Same id: add_messages replaces the answer with a copy that carries its sources and notes,
+        # so a reopened conversation shows them under the right answer.
+        annotated = AIMessage(
+            last.content,
+            id=last.id,
+            additional_kwargs={"emergency": False, "sources": sources, "safety_notes": notes, "time": now_iso()},
+        )
+        return {"safety_notes": notes, "messages": [annotated]}
 
     g = StateGraph(CardioState)
     g.add_node("input_guard", input_guard)

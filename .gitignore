@@ -19,6 +19,9 @@ models/chroma/
 # Python environment
 .venv*/
 
+# Saved conversations (personal data, stays on each machine)
+data/*.sqlite*
+
 # Raw datasets
 data/raw/
 

@@ -1,17 +1,24 @@
-"""High level entry point: one call per user turn.
+"""High level entry point: one call per user turn, plus the conversation list.
 
 Usage (also how the API uses it):
 
     from cardiollm.agent import CardioAssistant
-    bot = CardioAssistant()                       # loads models from models/
-    r = bot.ask("demo", "What does this ECG show?", ecg_signal=signal, sampling_rate=100)
+    bot = CardioAssistant(db_path="data/conversations.sqlite")   # persistent; omit for in-memory
+    r = bot.ask("demo", "What does this ECG show?", ecg_signal=signal, sampling_rate=100, ecg_name="a.npy")
     print(r["answer"])
     r = bot.ask("demo", "Is that dangerous?")      # same thread_id, so it remembers the ECG
+    bot.list_threads(); bot.get_thread("demo"); bot.delete_thread("demo")
+
+Conversations are stored in one SQLite file: LangGraph's checkpoints (the full state of
+every conversation) and a small table of titles and dates (threads.py). They survive API
+restarts, and nothing leaves the machine.
 """
 
 from __future__ import annotations
 
+import sqlite3
 import uuid
+from pathlib import Path
 
 import numpy as np
 from langchain_core.messages import HumanMessage
@@ -19,12 +26,35 @@ from langchain_core.messages import HumanMessage
 from ..safety import DISCLAIMER
 from .graph import build_graph
 from .services import Services
+from .threads import ThreadStore, now_iso
+
+
+def _open_checkpointer(db_path: str | Path | None):
+    """SQLite checkpointer (file or in memory); falls back to LangGraph's MemorySaver if the package is missing."""
+    target = ":memory:" if db_path is None else str(db_path)
+    if db_path is not None:
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target, check_same_thread=False)
+    try:
+        from langgraph.checkpoint.sqlite import SqliteSaver
+
+        return SqliteSaver(conn), conn
+    except ImportError:  # pragma: no cover
+        from langgraph.checkpoint.memory import MemorySaver
+
+        return MemorySaver(), conn
 
 
 class CardioAssistant:
-    def __init__(self, services: Services | None = None, checkpointer=None):
+    def __init__(self, services: Services | None = None, db_path: str | Path | None = None):
         self.services = services or Services.from_settings()
-        self.graph = build_graph(self.services, checkpointer)
+        self.checkpointer, conn = _open_checkpointer(db_path)
+        self.threads = ThreadStore(conn)
+        self.graph = build_graph(self.services, self.checkpointer)
+
+    @staticmethod
+    def _config(thread_id: str) -> dict:
+        return {"configurable": {"thread_id": thread_id}}
 
     def ask(
         self,
@@ -33,24 +63,76 @@ class CardioAssistant:
         vitals: dict | None = None,
         ecg_signal: np.ndarray | None = None,
         sampling_rate: int = 100,
+        ecg_name: str = "ECG",
     ) -> dict:
         thread_id = thread_id or uuid.uuid4().hex
-        turn: dict = {"messages": [HumanMessage(message)]}
+        meta = {"time": now_iso()}
+        if ecg_signal is not None:
+            meta["ecg_name"] = ecg_name
+        if vitals:
+            meta["vitals"] = vitals
+        turn: dict = {"messages": [HumanMessage(message, additional_kwargs=meta)]}
         if vitals:
             turn["vitals_input"] = vitals
         if ecg_signal is not None:
-            turn["ecg_input"] = {"signal": np.asarray(ecg_signal, dtype=np.float32).tolist(), "sampling_rate": sampling_rate}
-        state = self.graph.invoke(turn, config={"configurable": {"thread_id": thread_id}})
+            turn["ecg_input"] = {
+                "signal": np.asarray(ecg_signal, dtype=np.float32).tolist(),
+                "sampling_rate": sampling_rate,
+                "name": ecg_name,
+            }
+        state = self.graph.invoke(turn, config=self._config(thread_id))
+        # The title is set on the first message; an ECG chat is named after its file so chats stay distinguishable.
+        self.threads.touch(thread_id, f"{ecg_name}: {message}" if ecg_signal is not None else message)
         return {
             "thread_id": thread_id,
             "answer": str(state["messages"][-1].content),
             "emergency": bool(state.get("emergency")),
             "ecg_findings": state.get("ecg_findings"),
             "risk_findings": state.get("risk_findings"),
-            "sources": [
-                {"n": i, "title": p["title"], "source": p["source"], "url": p.get("url", ""), "score": p.get("score")}
-                for i, p in enumerate(state.get("retrieved", []), 1)
-            ],
+            "sources": state["messages"][-1].additional_kwargs.get("sources", []),
             "safety_notes": state.get("safety_notes", []),
             "disclaimer": DISCLAIMER,
         }
+
+    # Conversation list (ChatGPT-style sidebar)
+
+    def list_threads(self) -> list[dict]:
+        return self.threads.list()
+
+    def get_thread(self, thread_id: str) -> dict | None:
+        """Everything the interface needs to reopen a conversation."""
+        info = self.threads.get(thread_id)
+        if info is None:
+            return None
+        values = self.graph.get_state(self._config(thread_id)).values or {}
+        messages = []
+        for m in values.get("messages", []):
+            if m.type not in {"human", "ai"}:
+                continue
+            k = m.additional_kwargs or {}
+            item = {"role": "user" if m.type == "human" else "assistant", "text": str(m.content), "time": k.get("time")}
+            if m.type == "human":
+                item.update({"ecg_name": k.get("ecg_name"), "vitals": k.get("vitals")})
+            else:
+                item.update(
+                    {
+                        "emergency": bool(k.get("emergency", False)),
+                        "sources": k.get("sources", []),
+                        "safety_notes": k.get("safety_notes", []),
+                    }
+                )
+            messages.append(item)
+        return {
+            **info,
+            "messages": messages,
+            "ecg_findings": values.get("ecg_findings"),
+            "risk_findings": values.get("risk_findings"),
+            "ecg_strip": values.get("ecg_strip"),
+            "disclaimer": DISCLAIMER,
+        }
+
+    def delete_thread(self, thread_id: str) -> bool:
+        existed = self.threads.delete(thread_id)
+        if hasattr(self.checkpointer, "delete_thread"):
+            self.checkpointer.delete_thread(thread_id)
+        return existed

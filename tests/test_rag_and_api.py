@@ -31,7 +31,7 @@ def test_api_endpoints(monkeypatch):
     from tests.test_graph import make_bot
 
     bot, _ = make_bot()
-    monkeypatch.setattr(main, "CardioAssistant", lambda: bot)
+    monkeypatch.setattr(main, "CardioAssistant", lambda **kw: bot)
     with TestClient(main.app) as client:
         assert client.get("/health").json()["status"] == "ok"
 
@@ -63,7 +63,7 @@ def test_sample_endpoints(monkeypatch, tmp_path):
     old = settings.ecg_model_path
     object.__setattr__(settings, "ecg_model_path", tmp_path / "ecg" / "model.pt")
     bot, _ = make_bot()
-    monkeypatch.setattr(main, "CardioAssistant", lambda: bot)
+    monkeypatch.setattr(main, "CardioAssistant", lambda **kw: bot)
     try:
         with TestClient(main.app) as client:
             assert client.get("/samples").json() == [{"file": "AFIB_ecg1.npy", "true_label": "AFIB", "sampling_rate": 100}]
@@ -80,7 +80,7 @@ def test_cors_allows_local_frontend_on_any_port(monkeypatch):
     from tests.test_graph import make_bot
 
     bot, _ = make_bot()
-    monkeypatch.setattr(main, "CardioAssistant", lambda: bot)
+    monkeypatch.setattr(main, "CardioAssistant", lambda **kw: bot)
     with TestClient(main.app) as client:
         for origin in ["http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:5173"]:
             r = client.get("/health", headers={"Origin": origin})

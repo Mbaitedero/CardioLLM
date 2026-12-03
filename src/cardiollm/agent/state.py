@@ -9,6 +9,7 @@ Field lifecycle
     ecg_input         a NEW upload for this turn only; cleared once analysed
     vitals_input      NEW vitals for this turn only; cleared once scored
     ecg_findings      latest ECG result, kept for the rest of the conversation
+    ecg_strip         that ECG resampled to 100 Hz (12 x 1000, mV) so the interface can redraw it later
     risk_findings     latest risk result, kept for the rest of the conversation
     retrieved         knowledge base passages for the current turn
     emergency         set by the input safety check for the current turn
@@ -25,9 +26,10 @@ from langgraph.graph.message import add_messages
 
 class CardioState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
-    ecg_input: Optional[dict]  # {"signal": [[...12 values...], ...], "sampling_rate": int}
+    ecg_input: Optional[dict]  # {"signal": [[...12 values...], ...], "sampling_rate": int, "name": str}
     vitals_input: Optional[dict]  # see api/schemas.py PatientVitals
     ecg_findings: Optional[dict]
+    ecg_strip: Optional[dict]  # {"name": str, "sampling_rate": 100, "leads": [[1000 floats] x 12]}
     risk_findings: Optional[dict]
     retrieved: list[dict]
     emergency: bool

@@ -8,9 +8,20 @@ OpenAI compatible API by changing LLM_BASE_URL, LLM_MODEL and LLM_API_KEY in .en
 
 from __future__ import annotations
 
+import logging
+import time
+
 import httpx
 
 from ..config import settings
+
+
+log = logging.getLogger(__name__)
+
+# Groq's free tier limits tokens per minute; a 429 usually clears within seconds.
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_RETRIES = 3
+MAX_WAIT_S = 20.0
 
 
 class LLMError(RuntimeError):
@@ -42,17 +53,40 @@ class ChatLLM:
         }
         if settings.llm_reasoning_effort:  # reasoning models (Groq gpt-oss): keep the thinking short
             payload["reasoning_effort"] = settings.llm_reasoning_effort
-        try:
-            r = httpx.post(
-                f"{self.base_url}/chat/completions",
-                json=payload,
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                timeout=settings.llm_timeout_s,
-            )
-            r.raise_for_status()
-            content = (r.json()["choices"][0]["message"].get("content") or "").strip()
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                r = httpx.post(
+                    f"{self.base_url}/chat/completions",
+                    json=payload,
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    timeout=settings.llm_timeout_s,
+                )
+            except httpx.TransportError as exc:  # network blip: retry, then give up
+                if attempt < MAX_RETRIES:
+                    log.warning("LLM network error (%s), retrying", exc)
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: {exc}") from exc
+            if r.status_code in RETRY_STATUSES and attempt < MAX_RETRIES:
+                wait = _retry_after(r, default=2.0 * (attempt + 1))
+                log.warning("LLM returned %s, retrying in %.1fs (attempt %d/%d)", r.status_code, wait, attempt + 1, MAX_RETRIES)
+                time.sleep(wait)
+                continue
+            try:
+                r.raise_for_status()
+                content = (r.json()["choices"][0]["message"].get("content") or "").strip()
+            except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+                detail = r.text[:300] if r.status_code >= 400 else ""
+                raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: {exc} {detail}") from exc
             if not content:
                 raise LLMError("The model returned an empty answer (for reasoning models, raise LLM_MAX_TOKENS).")
             return content
-        except (httpx.HTTPError, KeyError, IndexError) as exc:
-            raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: {exc}") from exc
+        raise LLMError("unreachable")
+
+
+def _retry_after(r: httpx.Response, default: float) -> float:
+    """Seconds to wait, from Groq's retry-after header when present."""
+    try:
+        return min(float(r.headers.get("retry-after", default)), MAX_WAIT_S)
+    except ValueError:
+        return default
