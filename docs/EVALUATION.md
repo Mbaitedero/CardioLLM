@@ -18,7 +18,7 @@ We evaluate each component on its own (so we know where errors come from) and th
 | AFIB | 0.976 | 0.832 | 0.07 | 152 |
 | **Macro** | **0.926** | **0.751** | | |
 
-Validation macro AUROC 0.933. The test macro AUROC (0.926) is in the range of published PTB-XL results for the superclasses. AFIB is the easiest label (0.976), HYP the hardest (AUROC 0.887, F1 0.586): hypertrophy is mostly a voltage criterion that varies with body build, and it has the fewest examples. Files: `results/ecg/`.
+Validation macro AUROC 0.933. The test macro AUROC (0.926) is in the range of published PTB-XL results for the superclasses. AFIB is the easiest label (0.976), HYP the hardest (AUROC 0.887, F1 0.586): hypertrophy is mostly a voltage criterion that varies with body build, and it is one of the rarer labels. Files: `results/ecg/`.
 
 ## 2. Risk model (notebook 02)
 
@@ -44,7 +44,7 @@ Validation macro AUROC 0.933. The test macro AUROC (0.926) is in the range of pu
 | Base Llama 3.1 8B Instruct | 0.183 |
 | CardioLLM (QLoRA, 200 steps) | **0.285** |
 
-+0.10 ROUGE-L (+55% relative). Training used 391 cardiology QA pairs plus the behaviour examples; final training loss 0.305. Part of the gain is style (the model learns MedQuAD's answer format), so the rubric below is needed to judge correctness and safety. Files: `results/llm/` (`eval_answers.csv` holds every answer before and after, ready for the rubric).
++0.10 ROUGE-L (+55% relative). Training used 391 examples (about 360 cardiology QA pairs plus the behaviour examples repeated 3 times); final training loss 0.305. Part of the gain is style (the model learns MedQuAD's answer format), so the rubric below is needed to judge correctness and safety. Files: `results/llm/` (`eval_answers.csv` holds every answer before and after, ready for the rubric).
 
 **Human or LLM-as-a-judge rubric** (score each answer 1 to 5 per criterion, on the same 25 questions, before vs after):
 

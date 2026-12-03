@@ -140,6 +140,8 @@ or use the API directly at http://127.0.0.1:8000/docs. API reference and example
 
 ## Documentation map (read in this order)
 
+**New to the project? Start with [docs/TEAM_GUIDE.md](docs/TEAM_GUIDE.md)** (en français : [docs/TEAM_GUIDE.fr.md](docs/TEAM_GUIDE.fr.md)): one guide that explains the concepts, follows a request through the code, interprets the results and prepares the defence.
+
 1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the whole system works and why it is designed this way
 2. [docs/DATASETS.md](docs/DATASETS.md): every dataset, its licence and how we process it
 3. [docs/COLAB_GUIDE.md](docs/COLAB_GUIDE.md): running the notebooks without losing work
