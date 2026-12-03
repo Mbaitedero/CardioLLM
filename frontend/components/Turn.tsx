@@ -20,8 +20,12 @@ const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit
 
 // Citations in the model's answer become links to the sources in the patient sheet.
 // Models write them differently: "[2]", "[1, 3]", or (gpt-oss) "【2】" and "【2†source】".
+// Models sometimes put HTML line breaks in table cells ("a <br> b"). Markdown would print them as
+// text, so they become a separator that keeps the table intact.
 const withCitations = (text: string) =>
   text
+    .replace(/\s*<br\s*\/?>\s*(?=[•·-])/gi, " ")
+    .replace(/\s*<br\s*\/?>\s*/gi, "; ")
     .replace(/【\s*(\d{1,2})[^】]*】/g, "[$1](#source-$1)")
     .replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g, (_, list: string) =>
       list

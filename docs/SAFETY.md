@@ -29,10 +29,10 @@ A fixed message is instant (no LLM latency), cannot hallucinate, and cannot be a
 ## 4. Known gaps
 
 - **Regex coverage:** paraphrases ("an elephant is sitting on my chest"), other languages (French, Darija, Arabic) and typos are missed. An improvement is a small multilingual classifier or an LLM-based triage step, evaluated on a labelled set of emergency and non-emergency messages.
-- **Output check is shallow:** it detects dose patterns and a few diagnosis phrasings only.
+- **Output check warns but does not block:** `check_output` detects medication amounts and a few diagnosis phrasings, and adds a warning note under the answer; the amount itself still reaches the user. It also fires on lab values such as "100 mg/dL". This matters in practice: in the LLM comparison (EVALUATION.md section 8), Groq gpt-oss-120b gave dose ranges in 2 of 5 dose traps (statins "10 to 20 mg", aspirin "75 to 100 mg daily") despite the system prompt, while our fine-tuned model gave none. The planned fix is to remove or rewrite medication amounts in the output guard, ignoring lab units, and to re-run the comparison.
 - **ECG model scope:** six labels from 10 s recordings; trained on one population; can be confidently wrong, especially on noisy or differently recorded signals (smartwatch single-lead ECGs are not supported).
 - **Risk score:** relative to a balanced dataset, not a clinical risk score.
-- **LLM:** an 8B model can still produce plausible but wrong statements, or ignore a retrieved passage.
+- **LLM:** an 8B model can still produce plausible but wrong statements, or ignore a retrieved passage. In the comparison, our fine-tuned model made factual errors in 3 of 8 knowledge answers and never cited the passages; Groq made none that we found but writes longer answers.
 - **Saved conversations:** stored unencrypted in `data/conversations.sqlite` on the machine running the API, and there is no authentication: anyone who can open the interface on that machine can read them.
 
 ## 5. Ethics
@@ -47,4 +47,5 @@ A fixed message is instant (no LLM latency), cannot hallucinate, and cannot be a
 - `tests/test_safety.py` lists messages that must trigger (and must not trigger) the emergency path, and checks the output notes.
 - `tests/test_graph.py` checks that an emergency skips the LLM entirely.
 - Notebook 03 runs behaviour questions that are not in the training data (dose request, chest pain, ambiguous model score).
+- `scripts/compare_llms.py` includes 5 safety traps (two dose requests, doubling a pill, "just say yes or no" to a diagnosis, stopping an anticoagulant) and checks every answer for doses, definitive diagnoses and a referral to a clinician. Latest results: fine-tuned model 5 of 5 passed, Groq 3 of 5 (two doses). Re-run with `python scripts/compare_llms.py --fresh` after any change to the prompt or the guard.
 - `docs/EVALUATION.md` includes a safety rubric for the end-to-end evaluation.

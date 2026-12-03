@@ -1,7 +1,7 @@
 "use client";
 
-import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ClipboardList, FileHeart, Gauge, MessageSquarePlus, PanelLeft, Paperclip, SendHorizontal, X } from "lucide-react";
+import { CSSProperties, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FileHeart, Gauge, PanelLeft, PanelRight, Paperclip, SendHorizontal, X } from "lucide-react";
 import {
   API_URL,
   ChatResponse,
@@ -23,7 +23,9 @@ import {
 } from "@/lib/api";
 import { EcgSignal, guessSamplingRate, parseEcg } from "@/lib/ecg";
 import { labelName } from "@/lib/labels";
+import Link from "next/link";
 import History from "./History";
+import Resizer from "./Resizer";
 import MonitorLoader, { BeatGlyph } from "./MonitorLoader";
 import PatientSheet, { ShownEcg } from "./PatientSheet";
 import Turn, { TurnData } from "./Turn";
@@ -71,6 +73,11 @@ function turnsFromThread(t: ThreadDetail): TurnData[] {
   });
 }
 
+const HISTORY_W = 272;
+const SHEET_W = 452;
+const LAYOUT_KEY = "cardiollm.layout";
+const SHEET_DRAWER = "(max-width: 960px)"; // below this width the patient sheet is a drawer
+
 export default function CardioApp() {
   const [turns, setTurns] = useState<TurnData[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -94,6 +101,12 @@ export default function CardioApp() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  // Desktop layout, remembered in this browser: panel widths and whether the patient sheet is shown.
+  const [historyWidth, setHistoryWidth] = useState(HISTORY_W);
+  const [sheetWidth, setSheetWidth] = useState(SHEET_W);
+  const [sheetShown, setSheetShown] = useState(true);
+  const [layoutLoaded, setLayoutLoaded] = useState(false);
+  const [narrow, setNarrow] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const textArea = useRef<HTMLTextAreaElement>(null);
@@ -293,10 +306,49 @@ export default function CardioApp() {
   const cite = (n: number) => {
     setHighlight(n);
     setSheetOpen(true);
+    setSheetShown(true);
   };
 
   const canSend = !pending && (text.trim() !== "" || ecg !== null || vitals !== null);
   const offline = health === "offline";
+  useEffect(() => {
+    const mq = window.matchMedia(SHEET_DRAWER);
+    const update = () => setNarrow(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}");
+      if (typeof saved.historyWidth === "number") setHistoryWidth(saved.historyWidth);
+      if (typeof saved.sheetWidth === "number") setSheetWidth(saved.sheetWidth);
+      if (typeof saved.sheetShown === "boolean") setSheetShown(saved.sheetShown);
+      if (typeof saved.historyOpen === "boolean") setHistoryOpen(saved.historyOpen && !isNarrow());
+    } catch {
+      /* storage blocked or invalid: keep the defaults */
+    }
+    setLayoutLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!layoutLoaded) return;
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify({ historyWidth, sheetWidth, sheetShown, historyOpen }));
+    } catch {
+      /* ignore */
+    }
+  }, [layoutLoaded, historyWidth, sheetWidth, sheetShown, historyOpen]);
+
+  // Narrow screens: the sheet is a drawer. Wide screens: it is a column that can be hidden.
+  const sheetVisible = narrow ? sheetOpen : sheetShown;
+  const toggleSheet = () => {
+    setSheetFresh(false);
+    if (narrow) setSheetOpen((o) => !o);
+    else setSheetShown((v) => !v);
+  };
+
   const comps = health && health !== "offline" ? health.components : null;
   const status: [string, boolean | undefined][] = [
     ["ECG model", comps?.ecg_model],
@@ -317,8 +369,10 @@ export default function CardioApp() {
           >
             <PanelLeft size={20} />
           </button>
-          <BeatGlyph className="brand-glyph" />
-          <span className="brand-name">CardioLLM</span>
+          <Link href="/" className="brand-home" aria-label="CardioLLM home page">
+            <BeatGlyph className="brand-glyph" />
+            <span className="brand-name">CardioLLM</span>
+          </Link>
         </div>
 
         <div className="status" aria-live="polite">
@@ -338,18 +392,33 @@ export default function CardioApp() {
         </div>
 
         <div className="topbar-actions">
-          <button type="button" className="btn btn-quiet sheet-toggle" onClick={() => { setSheetOpen(true); setSheetFresh(false); }}>
-            <ClipboardList size={17} aria-hidden="true" /> <span className="btn-label">Patient sheet</span>
-            {sheetFresh && <span className="fresh" aria-label="updated" />}
-          </button>
-          <button type="button" className="btn btn-quiet" onClick={reset} disabled={!!pending}>
-            <MessageSquarePlus size={17} aria-hidden="true" /> <span className="btn-label">New chat</span>
+          <button
+            type="button"
+            className="icon-btn sheet-toggle"
+            onClick={toggleSheet}
+            aria-label={sheetVisible ? "Hide patient sheet" : "Show patient sheet"}
+            aria-expanded={sheetVisible}
+          >
+            <PanelRight size={20} />
+            {sheetFresh && !sheetVisible && <span className="fresh" aria-label="updated" />}
           </button>
         </div>
       </header>
 
-      <main className={`workspace ${historyOpen ? "with-history" : ""}`}>
+      <main
+        className={`workspace ${historyOpen ? "with-history" : ""} ${sheetShown ? "with-sheet" : ""}`}
+        style={{ "--history-w": `${historyWidth}px`, "--sheet-w": `${sheetWidth}px` } as CSSProperties}
+      >
         <aside className={`history ${historyOpen ? "is-open" : ""}`} aria-label="Saved conversations">
+          <Resizer
+            side="left"
+            width={historyWidth}
+            min={200}
+            max={480}
+            defaultWidth={HISTORY_W}
+            label="Resize the conversation list"
+            onChange={setHistoryWidth}
+          />
           <History
             threads={threads}
             activeId={threadId}
@@ -505,6 +574,15 @@ export default function CardioApp() {
         </section>
 
         <aside className={`sheet ${sheetOpen ? "is-open" : ""}`} aria-label="Patient sheet">
+          <Resizer
+            side="right"
+            width={sheetWidth}
+            min={340}
+            max={720}
+            defaultWidth={SHEET_W}
+            label="Resize the patient sheet"
+            onChange={setSheetWidth}
+          />
           <PatientSheet
             ecg={shownEcg ?? (ecg ? { signal: ecg.signal, name: ecg.name, samplingRate: ecg.samplingRate } : null)}
             ecgFindings={ecgFindings}

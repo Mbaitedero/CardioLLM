@@ -68,7 +68,7 @@ Every dataset used by CardioLLM, why we use it, how we process it, and what to c
 
 ## 5. Knowledge base (RAG)
 
-`data/knowledge_base/` holds the documents indexed for retrieval. It currently contains seed notes written by the team. Replace or extend them with official patient-education material (ESC, AHA, WHO, NHS, MedlinePlus) and record each document's `source` and `url` in its header block so answers cite it properly. Respect each source's terms of use.
+`data/knowledge_base/` holds the documents indexed for retrieval: 50 MedlinePlus health-topic summaries on cardiovascular topics, taken from the MedQuAD dataset (Ben Abacha and Demner-Fushman, 2019, CC BY 4.0, https://github.com/abachaa/MedQuAD) by `scripts/build_knowledge_base.py`, each linked to its medlineplus.gov page, plus three notes written by the team. The MedlinePlus texts date from the MedQuAD collection (around 2017), so a few details are outdated; the links open the current pages. Any new document must carry `source` and `url` in its header block and be reusable under its license.
 
 ## 6. Data protection
 

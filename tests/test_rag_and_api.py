@@ -19,11 +19,14 @@ def test_front_matter_is_parsed():
     assert meta == {"title": "AFib", "source": "AHA", "url": ""} and body == "Body text"
 
 
-def test_seed_knowledge_base_loads():
+def test_knowledge_base_loads():
     chunks = load_chunks(settings.kb_dir)
     titles = {c.metadata["title"] for c in chunks}
-    assert "Atrial fibrillation (AFib)" in titles
+    assert "Atrial Fibrillation" in titles  # MedlinePlus page (scripts/build_knowledge_base.py)
+    assert "Cardiovascular emergency warning signs" in titles  # team note
     assert all(c.text.strip() for c in chunks)
+    medline = [c for c in chunks if c.metadata["source"].startswith("MedlinePlus")]
+    assert medline and all(c.metadata["url"].startswith("https://medlineplus.gov/") for c in medline)
 
 
 def test_api_endpoints(monkeypatch):
@@ -87,3 +90,23 @@ def test_cors_allows_local_frontend_on_any_port(monkeypatch):
             assert r.headers.get("access-control-allow-origin") == origin
         r = client.get("/health", headers={"Origin": "https://evil.example.com"})
         assert "access-control-allow-origin" not in r.headers
+
+
+def test_search_merges_passages_of_the_same_document(monkeypatch):
+    """Two passages of one document become one source; distinct documents fill top_k."""
+    import numpy as np
+
+    from cardiollm.rag.retriever import Retriever
+
+    def chunk(file, i, text):
+        return {"text": text, "metadata": {"file": file, "chunk": i, "title": file, "source": "S", "url": f"https://x/{file}"}}
+
+    r = Retriever.__new__(Retriever)
+    r.top_k = 2
+    r.chunks = [chunk("afib.md", 1, "B"), chunk("afib.md", 0, "A"), chunk("hf.md", 0, "C"), chunk("mi.md", 0, "D")]
+    monkeypatch.setattr(Retriever, "ready", property(lambda self: True))
+    monkeypatch.setattr(Retriever, "scores", lambda self, q: np.array([0.9, 0.8, 0.7, 0.1]))
+    out = r.search("atrial fibrillation")
+    assert [d["title"] for d in out] == ["afib.md", "hf.md"]
+    assert out[0]["text"] == "A\n[...]\nB"  # reading order, merged
+    assert out[0]["url"] == "https://x/afib.md"

@@ -144,7 +144,7 @@ On the next turn ("Is that dangerous?") no file is sent: the graph loads the sav
 
 **Output (`RiskFindings`):** probability, coarse level (`lower` under 0.35, `moderate` under 0.65, `higher` otherwise) and a **rule-based list of risk factors** (BP over 140/90 or 130/80, BMI over 30 or 25, high cholesterol or glucose, smoking, alcohol, inactivity, age 55 or above). The rules make the output explainable and actionable.
 
-**Important limitation:** about half of the dataset has the disease, so the score compares a profile with that dataset. It is **not** a 10-year risk like SCORE2. The summary sentence says so explicitly, and the LLM is told.
+**Important limitation:** about half of the dataset has the disease, so the score is a probability relative to that dataset. It is **not** a 10-year risk like SCORE2, and **not** a percentile or ranking against other people. The summary sentence given to the LLM says both explicitly, and it also lists **the vitals the user entered** (age, sex, blood pressure, BMI, cholesterol, glucose, habits), so the LLM never asks for them again.
 
 ### 5.3 Retrieval augmented generation (`src/cardiollm/rag/`)
 
@@ -164,9 +164,9 @@ On the next turn ("Is that dangerous?") no file is sent: the graph loads the sav
 - `dense` (**selected by notebook 04**, test MRR@10 0.748, Recall@5 0.856): cosine similarity between the query embedding (with the model's query prefix, for example bge's "Represent this sentence for searching relevant passages: ") and the chunk embeddings; best on paraphrases ("my heart beats too slowly" finds bradycardia).
 - `hybrid`: both, fused with **reciprocal rank fusion** (`1 / (60 + rank)` summed over the two rankings) or a weighted sum of min-max normalised scores (`HYBRID_ALPHA`, tuned in notebook 04).
 
-The top 4 chunks are returned. The query is the user's message **plus the names of flagged ECG findings**, so a vague question like "what does my result mean?" still retrieves the right topic. Search is a NumPy matrix product over the whole index: a few milliseconds for thousands of chunks. ChromaDB was used in the first version and removed, because hybrid search needs the BM25 index anyway and a vector database adds nothing at this size; for millions of chunks, FAISS or a vector database would be the next step.
+The 4 best-scoring **documents** are returned: passages of the same document are merged (in reading order, at most 2 per document), so each source gets one number and one entry in the sources panel. The query is the user's message **plus the names of flagged ECG findings**, so a vague question like "what does my result mean?" still retrieves the right topic. Search is a NumPy matrix product over the whole index: a few milliseconds for thousands of chunks. ChromaDB was used in the first version and removed, because hybrid search needs the BM25 index anyway and a vector database adds nothing at this size; for millions of chunks, FAISS or a vector database would be the next step.
 
-**Knowledge base content:** the repository ships seed notes written by the team (ECG basics, AFib, heart attack, hypertension, risk factors, heart failure, emergency signs). Before the final demo they should be replaced or extended with official sources (ESC, AHA, WHO, NHS); see `data/knowledge_base/README.md`.
+**Knowledge base content:** 50 MedlinePlus (U.S. National Library of Medicine) summaries of cardiovascular topics, built by `scripts/build_knowledge_base.py` from the MedQuAD dataset (CC BY 4.0), each with a link to its medlineplus.gov page; plus three team notes for what MedlinePlus does not cover (the 6 ECG labels, emergency signs, reading the risk model), labelled as team notes. The search returns documents, not raw passages: passages of the same document are merged under one number, so each source is cited once. See `data/knowledge_base/README.md`.
 
 ### 5.4 The language model (`src/cardiollm/llm/`, notebook 03)
 
@@ -189,8 +189,8 @@ You are CardioLLM, an educational assistant for cardiovascular health. ... (rule
 ECG: The ECG model flagged: AFIB (91%): Atrial fibrillation: an irregular rhythm ...
 
 ## Reference passages
-[1] Atrial fibrillation (AFib) (CardioLLM seed notes ...):
-Atrial fibrillation is the most common sustained heart rhythm disorder ...
+[1] Atrial Fibrillation (MedlinePlus, U.S. National Library of Medicine):
+An arrhythmia is a problem with the speed or rhythm of the heartbeat. Atrial fibrillation (AF) is ...
 [2] ...
 
 [user]      What does my ECG show?
@@ -200,7 +200,13 @@ Atrial fibrillation is the most common sustained heart rhythm disorder ...
 
 **Serving:** notebook 03 exports the merged model to **GGUF** (4-bit `Q4_K_M`, about 5 GB). Ollama serves it locally (`Modelfile` holds the Llama 3.1 chat template). `llm/client.py` talks to any **OpenAI-compatible** endpoint, so switching to the base model, LM Studio, vLLM or a hosted API is a `.env` change.
 
-**Fast hosted option (Groq):** on a CPU laptop the local 8B model takes 1 to 3 minutes per answer. For live demos the app can call Groq instead (`openai/gpt-oss-20b` or `openai/gpt-oss-120b`, a few seconds per answer). These are reasoning models, so `LLM_REASONING_EFFORT=low` keeps their hidden reasoning short and `LLM_MAX_TOKENS=2000` leaves room for it. Trade-off: it is not our fine-tuned model, and the conversation and findings are sent to Groq. The ECG model, risk model, retrieval and safety layer stay local in both modes. We report the fine-tuned local model in the evaluation and use Groq for interactive speed.
+**Hosted option (Groq), recommended:** the app can call Groq instead (`openai/gpt-oss-120b`, about 10 seconds per answer). It is a reasoning model, so `LLM_REASONING_EFFORT=low` keeps its hidden reasoning short and `LLM_MAX_TOKENS=2000` leaves room for it. The ECG model, risk model, retrieval and safety layer stay local in both modes; the conversation and findings are sent to Groq.
+
+**Which one, measured:** `scripts/compare_llms.py` runs 23 test conversations through the full pipeline with each model and scores them with automatic checks and a blind judge from a third model family. Groq completed 65% of the cases against 43% for our fine-tuned model, scored 4.76 against 3.87 with the judge, cited sources in 62% of knowledge answers against 0%, and answered in a median of 10 s against 130 s on a CPU laptop. The fine-tuned model ignored the retrieved passages (its training answers had no citations), made factual errors on 3 of 8 knowledge questions and answered a French question in English, but it never gave a dose, while Groq did twice. So Groq is the recommended model and the fine-tuned model is the offline, private option. Full results and reasoning: [EVALUATION.md, section 8](EVALUATION.md#8-choice-of-the-language-model-local-fine-tuned-model-vs-groq).
+
+**Runtime additions to the prompt:** after `SYSTEM_PROMPT`, `build_system_message` adds `RUNTIME_NOTES` (formatting: short paragraphs and lists, tables only to compare; the risk score is a probability, never a percentile; use the vitals already given). They are not part of the fine-tuning data, so `SYSTEM_PROMPT` itself stays identical to notebook 03.
+
+**Client robustness (`llm/client.py`):** on HTTP 429 (Groq's per-minute token limit) or a 5xx error it waits (using Groq's `retry-after` header, at most 20 s) and retries up to 3 times; network errors are retried too. If it still fails, the graph answers with a short apology and the findings, and the API log shows the provider's error message.
 
 ### 5.5 Orchestration with LangGraph (`src/cardiollm/agent/`)
 
@@ -243,7 +249,7 @@ FastAPI endpoints: `GET /health`, `POST /chat` (JSON), `POST /chat/ecg` (multipa
 
 ### 5.8 Web interface (`frontend/`)
 
-A Next.js app (React, TypeScript) that calls the API from the browser. It parses uploaded ECG files itself (`lib/ecg.ts`) so it can draw the strip to scale on ECG paper (25 mm/s, 10 mm/mV) before the server answers, renders answers as markdown with citation chips linked to the sources, and shows the findings, risk profile and sources in a "patient sheet" panel that stays in sync with the conversation. Design decisions and the code map: [frontend/README.md](../frontend/README.md).
+A Next.js app (React, TypeScript) with two routes: `/` is the landing page (fixed navbar with Home and About, pitch, how it works, results, datasets) and `/chat` is the assistant, with saved conversations on the left, the chat in the middle (your messages on the right, CardioLLM's on the left) and the patient sheet on the right; both side panels can be resized and hidden. The chat calls the API from the browser. It parses uploaded ECG files itself (`lib/ecg.ts`) so it can draw the strip to scale on ECG paper (25 mm/s, 10 mm/mV) before the server answers, renders answers as markdown with citation chips linked to the sources, and shows the findings, risk profile and sources in a "patient sheet" panel that stays in sync with the conversation. Design decisions and the code map: [frontend/README.md](../frontend/README.md).
 
 ## 6. Failure handling
 
@@ -254,7 +260,7 @@ The app is built to run while parts are missing, so the team can work in paralle
 | ECG checkpoint missing | ECG uploads return a finding saying the model is unavailable; chat still works |
 | Risk model missing | same for vitals |
 | Index not built, or built with another embedding model | retrieval returns nothing (warning in the log); answers have no citations |
-| Ollama not running | friendly error answer; findings still returned |
+| LLM unreachable (Ollama not running, Groq error) | 3 retries with back-off, then a friendly error answer; findings still returned |
 | Bad ECG file | HTTP 422 with the reason |
 | Exception inside ECG analysis | captured into the finding text, logged |
 
@@ -285,8 +291,10 @@ All settings are in `src/cardiollm/config.py` and can be overridden by environme
 - PTB-XL comes from one German hospital network (1989 to 1996); performance on other populations and devices is unknown.
 - The risk score is dataset-relative, not a clinical 10-year risk.
 - Regex safety rules miss paraphrases and occasionally fire on harmless messages.
-- MedQuAD answers are patient-education style and partly dated; the knowledge base must be curated.
-- An 8B model can still hallucinate despite RAG; citations reduce but do not remove this.
+- MedQuAD answers are patient-education style; the knowledge base is curated to 50 cardiovascular MedlinePlus topics.
+- An 8B model can still hallucinate despite RAG; citations reduce but do not remove this. The comparison in EVALUATION.md section 8 found factual errors in 3 of 8 knowledge answers from our fine-tuned model.
+- The hosted model (Groq) gave medication doses in 2 of 5 dose traps despite the system prompt. The output guard adds a warning note but does not remove the amount, so the dose rule needs a stronger guard, not only the prompt (see SAFETY.md).
+- MedlinePlus texts in the knowledge base date from the MedQuAD collection (around 2017); the links open the current pages.
 
 ## 10. Extending the system
 

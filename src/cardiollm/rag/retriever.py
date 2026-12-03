@@ -25,6 +25,9 @@ log = logging.getLogger(__name__)
 MODES = {"bm25", "dense", "hybrid"}
 
 
+MAX_CHUNKS_PER_DOC = 2  # passages kept from one document; keeps the prompt short
+
+
 class Retriever:
     """If the index has not been built yet, the retriever stays disabled and returns
     no passages, so the rest of the assistant still works (without citations)."""
@@ -91,18 +94,33 @@ class Retriever:
         return fusion.rrf([dense_s, sparse_s], k=settings.rrf_k)
 
     def search(self, query: str) -> list[dict]:
-        """Return up to top_k passages: {text, title, source, url, score}."""
+        """Return up to top_k documents: {text, title, source, url, score}.
+
+        Passages that come from the same document are merged into one entry (in reading order,
+        at most MAX_CHUNKS_PER_DOC of them), so a document is cited once with one number."""
         if not self.ready or self.top_k <= 0 or not query.strip():
             return []
         s = self.scores(query)
-        best = np.argsort(-s, kind="stable")[: self.top_k]
+        groups: dict[str, dict] = {}
+        for i in np.argsort(-s, kind="stable"):
+            meta = self.chunks[i]["metadata"]
+            key = meta.get("file") or meta.get("url") or meta.get("title", "")
+            if key not in groups:
+                if len(groups) >= self.top_k:
+                    continue
+                groups[key] = {"meta": meta, "score": float(s[i]), "chunks": []}
+            g = groups[key]
+            if len(g["chunks"]) < MAX_CHUNKS_PER_DOC:
+                g["chunks"].append((meta.get("chunk", 0), self.chunks[i]["text"]))
+            if len(groups) >= self.top_k and all(len(x["chunks"]) >= MAX_CHUNKS_PER_DOC for x in groups.values()):
+                break
         return [
             {
-                "text": self.chunks[i]["text"],
-                "title": self.chunks[i]["metadata"].get("title", ""),
-                "source": self.chunks[i]["metadata"].get("source", ""),
-                "url": self.chunks[i]["metadata"].get("url", ""),
-                "score": round(float(s[i]), 4),
+                "text": "\n[...]\n".join(t for _, t in sorted(g["chunks"])),
+                "title": g["meta"].get("title", ""),
+                "source": g["meta"].get("source", ""),
+                "url": g["meta"].get("url", ""),
+                "score": round(g["score"], 4),
             }
-            for i in best
+            for g in groups.values()
         ]

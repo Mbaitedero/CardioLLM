@@ -36,12 +36,18 @@ class ChatLLM:
         api_key: str | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        timeout_s: float | None = None,
     ):
         self.base_url = (base_url or settings.llm_base_url).rstrip("/")
         self.model = model or settings.llm_model
         self.api_key = api_key or settings.llm_api_key
         self.temperature = settings.llm_temperature if temperature is None else temperature
         self.max_tokens = max_tokens or settings.llm_max_tokens
+        # None means "use .env"; "" turns it off (needed for models that are not reasoning models, e.g. Ollama).
+        self.reasoning_effort = settings.llm_reasoning_effort if reasoning_effort is None else reasoning_effort
+        self.timeout_s = timeout_s or settings.llm_timeout_s
+        self.last_usage: dict = {}  # token counts of the last call, used by scripts/compare_llms.py
 
     def chat(self, messages: list[dict]) -> str:
         """messages: [{"role": "system"|"user"|"assistant", "content": str}, ...]"""
@@ -51,15 +57,15 @@ class ChatLLM:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
-        if settings.llm_reasoning_effort:  # reasoning models (Groq gpt-oss): keep the thinking short
-            payload["reasoning_effort"] = settings.llm_reasoning_effort
+        if self.reasoning_effort:  # reasoning models (Groq gpt-oss): keep the thinking short
+            payload["reasoning_effort"] = self.reasoning_effort
         for attempt in range(MAX_RETRIES + 1):
             try:
                 r = httpx.post(
                     f"{self.base_url}/chat/completions",
                     json=payload,
                     headers={"Authorization": f"Bearer {self.api_key}"},
-                    timeout=settings.llm_timeout_s,
+                    timeout=self.timeout_s,
                 )
             except httpx.TransportError as exc:  # network blip: retry, then give up
                 if attempt < MAX_RETRIES:
@@ -74,7 +80,9 @@ class ChatLLM:
                 continue
             try:
                 r.raise_for_status()
-                content = (r.json()["choices"][0]["message"].get("content") or "").strip()
+                data = r.json()
+                content = (data["choices"][0]["message"].get("content") or "").strip()
+                self.last_usage = data.get("usage") or {}
             except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
                 detail = r.text[:300] if r.status_code >= 400 else ""
                 raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: {exc} {detail}") from exc

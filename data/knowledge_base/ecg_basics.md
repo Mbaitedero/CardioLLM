@@ -1,6 +1,6 @@
 ---
 title: ECG basics and the findings CardioLLM can detect
-source: CardioLLM seed notes (team summary, verify against official guidelines)
+source: CardioLLM team note (written by the project team, not an external reference)
 url:
 ---
 

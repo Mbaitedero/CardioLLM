@@ -1,11 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import EcgStrip from "./EcgStrip";
 import type { EcgFindings, RiskFindings, Source } from "@/lib/api";
 import { EcgSignal, LEADS } from "@/lib/ecg";
 import { ECG_LABELS } from "@/lib/labels";
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
 
 export interface ShownEcg {
   signal: EcgSignal;
@@ -14,9 +22,10 @@ export interface ShownEcg {
 }
 
 const LEVEL_SENTENCE: Record<string, string> = {
-  lower: "Lower than most people in the training data",
-  moderate: "Similar to many people in the training data",
-  higher: "Higher than most people in the training data",
+  // Levels of the model's probability, not a ranking against other people.
+  lower: "Lower estimated risk",
+  moderate: "Moderate estimated risk",
+  higher: "Higher estimated risk",
 };
 
 export default function PatientSheet({
@@ -119,8 +128,9 @@ export default function PatientSheet({
           <>
             <p className={`risk-level risk-${risk.level}`}>{LEVEL_SENTENCE[risk.level]}</p>
             <p className="fine">
-              Model score {Math.round((risk.probability ?? 0) * 100)}%. This compares your profile with the training
-              population; it is not a 10-year risk.
+              Model score {Math.round((risk.probability ?? 0) * 100)}%: the estimated probability of cardiovascular
+              disease for these values, learned from a dataset where about half the people had it. It is not a 10-year
+              risk, and not a ranking against other people.
             </p>
             {risk.risk_factors && risk.risk_factors.length > 0 && (
               <ul className="factors">
@@ -151,12 +161,17 @@ export default function PatientSheet({
                   {s.url ? (
                     <a href={s.url} target="_blank" rel="noreferrer">
                       {s.title}
+                      <ExternalLink className="source-ext" size={13} aria-hidden="true" />
+                      <span className="visually-hidden"> (opens in a new tab)</span>
                     </a>
                   ) : (
                     s.title
                   )}
                 </span>
-                <span className="source-origin">{s.source}</span>
+                <span className="source-origin">
+                  {s.source}
+                  {s.url && <span className="source-host">{hostOf(s.url)}</span>}
+                </span>
               </li>
             ))}
           </ol>

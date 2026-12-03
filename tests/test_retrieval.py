@@ -70,7 +70,7 @@ def test_index_and_search_every_mode(tmp_settings, mode):
     r = Retriever(mode=mode, encoder=HashEncoder())
     hits = r.search("What is AFib and does it raise stroke risk?")
     assert r.ready and len(hits) == settings.rag_top_k
-    assert hits[0]["title"] == "Atrial fibrillation (AFib)"
+    assert hits[0]["title"] == "Atrial Fibrillation"
 
 
 def test_missing_index_disables_retrieval(tmp_settings):

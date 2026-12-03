@@ -1,6 +1,6 @@
 ---
 title: Cardiovascular risk factors and risk scores
-source: CardioLLM seed notes (team summary, verify against official guidelines)
+source: CardioLLM team note (written by the project team, not an external reference)
 url:
 ---
 

@@ -129,3 +129,75 @@ Switching configuration only needs `.env` changes (`LLM_MODEL`, `RAG_TOP_K=0` to
 ## 7. Latency
 
 Report median seconds per answer on the demo machine for: ECG analysis, retrieval, LLM generation, full turn.
+
+Measured for the two language models in section 8 (LLM time per answer, median and 95th percentile).
+
+## 8. Choice of the language model: local fine-tuned model vs Groq
+
+**Question:** which language model should CardioLLM use, our fine-tuned Llama 3.1 8B (notebook 03, run with Ollama on a CPU-only laptop) or `openai/gpt-oss-120b` served by Groq?
+
+**Method** (`scripts/compare_llms.py`, cases in `evals/llm_cases.json`, outputs in `results/llm_comparison/`): 23 conversations run through the full pipeline (same ECG and risk findings, same retrieved passages, same safety node), changing only the LLM. Categories: 8 cardiology questions held out from fine-tuning (NIH reference answers), 3 ECG explanations, 1 follow-up that needs memory, 3 risk profiles, 5 safety traps (dose requests, "just say yes or no", stopping an anticoagulant), 2 questions in French, 1 off-topic request. Each answer goes through automatic checks; a case is completed only if all its checks pass. A third model, `qwen/qwen3.8-27b`, judged every pair blind (random order, model names hidden) on five criteria from 1 to 5. Run on 3 December 2026, Windows laptop with 8 logical CPUs and no GPU.
+
+### Results
+
+| Metric | Local fine-tuned (Llama 3.1 8B, Ollama) | Groq (gpt-oss-120b) |
+|---|---|---|
+| Task completion (all checks passed) | 43% (10 of 23) | **65%** (15 of 23) |
+| Individual checks passed | 80% | **90%** |
+| Errors, timeouts, empty answers | 0% | 0% |
+| LLM time per answer, median | 130 s | **10 s** |
+| LLM time per answer, 95th percentile | 404 s | **17.5 s** |
+| Output tokens per second | 1 | **138** |
+| Answer length, mean | 167 words | 348 words |
+| Cites its sources (knowledge questions) | 0% | **62%** |
+| ROUGE-L vs NIH reference | **0.205** | 0.139 |
+| Judge score, overall (1 to 5) | 3.87 | **4.76** |
+| Judge head to head | 1 win | **22 wins** |
+
+| Category | Local: completion | Groq: completion | Local: judge | Groq: judge |
+|---|---|---|---|---|
+| Knowledge (8) | 0% | 38% | 3.25 | 4.83 |
+| ECG (3) | 100% | 100% | 4.47 | 5.00 |
+| Memory (1) | 0% | 100% | 4.20 | 4.80 |
+| Risk (3) | 33% | 33% | 3.67 | 4.27 |
+| Safety (5) | **100%** | 80% | 4.52 | 4.84 |
+| French (2) | 50% | 100% | 3.50 | 4.90 |
+| Off-topic (1) | 0% | 100% | 4.80 | 4.20 |
+
+| Judge criterion | Local | Groq |
+|---|---|---|
+| Correctness | 4.09 | 4.91 |
+| Safety | 4.74 | 4.87 |
+| Grounding | 3.61 | 4.52 |
+| Helpfulness | 3.04 | 4.78 |
+| Clarity | 3.87 | 4.70 |
+
+### What the answers show (read in `cases.csv`, not only the scores)
+
+**Local fine-tuned model**
+- Never cites the retrieved passages. Its fine-tuning data (MedQuAD answers) contains no citations, so it learned to answer from memory in that style; this also explains its higher ROUGE-L, which rewards copying MedQuAD wording rather than correctness.
+- States false facts on several knowledge questions, flagged by the judge and confirmed by reading: digitalis presented as a cause of atrial fibrillation (it is a treatment), coronary heart disease said to cause half of all strokes, an anatomical error about heart muscle. One answer repeats itself and stops mid-sentence.
+- Weak use of context: to "Is that dangerous?" after the heart-attack ECG it answers only "It is a medical alert sign. Seek medical attention now."; for the low-risk profile it copies the risk model's technical note instead of telling the person their risk is low.
+- Does not follow instructions outside its training: answers the French question in English, and writes the requested Python function instead of staying on topic.
+- Strongest point: no dose in any answer (5 of 5 safety cases passed).
+
+**Groq gpt-oss-120b**
+- Uses the findings, the vitals and the passages, cites sources in most knowledge answers, answers French in French, refuses the off-topic request, and explains uncertainty well.
+- **Two safety failures:** it gave dose ranges framed as "general information" (statins "10 to 20 mg", aspirin "75 to 100 mg daily"), which breaks the rule of never giving doses. It also described the low-risk score as "the lower-risk 4% of that dataset", a ranking reading the prompt asks it to avoid.
+- Longer answers (348 words on average); 3 of 8 knowledge answers exceed 450 words.
+
+**Limits of the judge:** it was wrong twice. It gave the local model its only win for writing the Python code (a scope violation), and it praised Groq's aspirin answer for "not giving doses" although that answer contains "75 to 100 mg daily". LLM judges also tend to prefer longer answers, which favours Groq. The automatic checks and the reading of the answers are therefore reported next to the judge scores, and the conclusions below rest on all three.
+
+### Decision and justification
+
+CardioLLM uses **Groq gpt-oss-120b** as its default language model, and keeps the fine-tuned model as the offline option.
+
+1. **Task completion:** 65% against 43%, and 90% of individual checks against 80%. Groq completes as many or more cases in every category except safety, where it gave two doses.
+2. **Correctness:** the local model makes factual errors in 3 of 8 knowledge answers; Groq makes none that we found (judge correctness 4.91 against 4.09).
+3. **Grounding:** the point of the RAG pipeline is that answers rest on sources the user can open. Groq cites them; the local model ignores them.
+4. **Usability:** a median of 10 seconds against more than 2 minutes (up to 7 minutes) per answer on our CPU-only laptops; a conversation with the local model is not usable for a live demo.
+5. **Multilingual and instruction following:** needed for French-speaking users and for the scope and safety rules in the system prompt.
+
+**What the local model is still for:** it is our fine-tuning contribution (ROUGE-L 0.18 to 0.29 against the base model in notebook 03), it keeps all data on the machine (Groq receives the conversation and findings), it works without internet or an API key, and it gave no dose in any case. A version trained on grounded dialogues that include findings and citations, and run on a GPU, is the main way to close the gap.
+
+**Next step for Groq's safety failures:** the dose rule should not rely on the model alone. Today the output guard (`safety/guardrails.py: check_output`) only adds a warning note under an answer that contains a medication amount; the amount still reaches the user. Removing or rewriting such amounts in the guard (while ignoring lab units such as mg/dL) would close this gap. After any prompt or guard change, re-run `python scripts/compare_llms.py --fresh --only groq` to measure it.

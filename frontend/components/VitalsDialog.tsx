@@ -142,7 +142,7 @@ export default function VitalsDialog({
         <div className="vitals-head">
           <div>
             <h2 id="vitals-title">Your vitals</h2>
-            <p className="sheet-sub">Used for the risk profile. Nothing is stored after the conversation.</p>
+            <p className="sheet-sub">Used for the risk profile. Saved with this conversation on the computer running CardioLLM; delete the chat to remove them.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             <X size={20} />

@@ -26,10 +26,11 @@ For a faster production version: `npm run build`, then `npm start`. If the API i
 
 | Area | What it does |
 |---|---|
-| Top bar | Shows which models the API has loaded (`GET /health`); turns red with the start command when the API is not reachable. The panel button shows or hides the conversation list; "New chat" starts a new conversation. |
-| Conversation list (left) | Every saved conversation, grouped by Today, Yesterday, Previous 7 days and Older (`GET /threads`). Click one to reopen it exactly as it was, with its ECG strip, findings and sources (`GET /threads/{id}`). The bin icon asks for confirmation before deleting (`DELETE /threads/{id}`). On narrow screens it becomes a drawer. |
+| Landing page (`/`) | Fixed navbar (Home, About, Open the chat) that marks the section on screen. Home: the artwork, the pitch and "Start a conversation" (opens `/chat`). About: how a question is answered, results on held-out data, the open datasets, and what the app is not. Its own type: Big Shoulders (condensed signage face) for headlines, Atkinson Hyperlegible Next (Braille Institute) for text. |
+| Top bar | Shows which models the API has loaded (`GET /health`); turns red with the start command when the API is not reachable. The left panel button shows or hides the conversation list, the right one the patient sheet. Both panels can be resized by dragging their inner edge (or with the arrow keys; double click resets), and the layout is remembered in the browser. |
+| Conversation list (left) | "New chat" at the top starts a new conversation. Below it, every saved conversation, grouped by Today, Yesterday, Previous 7 days and Older (`GET /threads`). Click one to reopen it exactly as it was, with its ECG strip, findings and sources (`GET /threads/{id}`). The bin icon asks for confirmation before deleting (`DELETE /threads/{id}`). On narrow screens it becomes a drawer. |
 | Welcome | Three starter questions, and one-click sample ECGs (`GET /samples`, files exported by notebook 01). |
-| Conversation | Transcript in two voices: the user in Familjen Grotesk, CardioLLM in Newsreader (serif), like a written clinical note. Citations `[1]` become chips that open the matching source. Emergencies render as a red alert; safety notes as amber callouts. |
+| Conversation | Chat layout: your messages on the right in rose bubbles (Familjen Grotesk), CardioLLM on the left on white cards in Newsreader (serif), like a written clinical note. Citations `[1]` become chips that open the matching source. Emergencies render as a red alert; safety notes as amber callouts. |
 | Waiting state | A heart monitor trace sweeps while the model works, with elapsed seconds, because answers take 30 to 90 s on a CPU. |
 | Composer | Text, an ECG file (`.npy` or `.csv`, sampling rate detected from the length and editable), and vitals. Enter sends, Shift+Enter adds a line. |
 | Vitals dialog | The fields of `PatientVitals` (age, sex, height, weight, blood pressure, cholesterol, glucose, smoking, alcohol, activity), validated with the same ranges as the API. |
@@ -53,8 +54,10 @@ app/
   globals.css       the whole design system (tokens, layout, components, responsive rules)
   icon.svg          favicon
 components/
+  (app/page.tsx      landing page; app/landing.css its styles; components/LandingNav.tsx its navbar; app/chat/page.tsx the chat route)
   CardioApp.tsx     state, layout, sending messages, opening saved conversations, composer, welcome screen
   History.tsx       conversation list (left sidebar): new chat, reopen, delete with confirmation
+  Resizer.tsx       drag handle that resizes the two side panels
   Turn.tsx          one message: markdown answer, citations, emergency, safety notes, errors
   PatientSheet.tsx  right panel: ECG strip, findings, risk, sources
   EcgStrip.tsx      draws the ECG to scale on ECG paper (SVG, units are millimetres)

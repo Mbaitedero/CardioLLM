@@ -1,0 +1,507 @@
+/* Landing page (app/page.tsx + components/LandingNav.tsx).
+   Type: Big Shoulders, a tall condensed face drawn for Chicago's civic signage, used very large
+   so the headline reads like the digits of a bedside monitor; Atkinson Hyperlegible Next, made by
+   the Braille Institute for readers with low vision, for everything you read.
+   Colour: the artwork's navy as the ground, the ECG red as the only accent. */
+
+html:has(.landing) {
+  scroll-behavior: smooth;
+  background: #00131f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:has(.landing) {
+    scroll-behavior: auto;
+  }
+}
+
+.landing {
+  --night: #00131f;
+  --night-2: #031c2c;
+  --night-ink: #eef3f8;
+  --night-soft: #a9b8c8;
+  --night-rule: rgba(169, 184, 200, 0.2);
+  --pulse: #ff5468;
+  --display: "Big Shoulders Variable", "Arial Narrow", sans-serif;
+  --read: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --nav-h: 76px;
+
+  background: var(--night);
+  color: var(--night-ink);
+  font-family: var(--read);
+}
+
+.landing a {
+  color: inherit;
+}
+
+/* Navbar */
+
+.landing-nav {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: var(--nav-h);
+  padding: 0 clamp(20px, 5vw, 72px);
+  border-bottom: 1px solid transparent;
+  transition: background 200ms ease, border-color 200ms ease;
+}
+
+.landing-nav.is-solid {
+  background: rgba(0, 19, 31, 0.92);
+  border-bottom-color: var(--night-rule);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .landing-nav.is-solid {
+    background: rgba(0, 19, 31, 0.78);
+    backdrop-filter: blur(12px);
+  }
+}
+
+.landing-brand {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--display);
+  font-size: 30px;
+  font-weight: 800;
+  font-variation-settings: "opsz" 72;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+.landing-glyph {
+  width: 34px;
+  height: 25px;
+  color: var(--pulse);
+}
+
+.landing-nav ul {
+  display: flex;
+  gap: clamp(20px, 3vw, 44px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.landing-nav ul a {
+  position: relative;
+  display: inline-block;
+  padding: 8px 2px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--night-soft);
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+.landing-nav ul a:hover,
+.landing-nav ul a[aria-current] {
+  color: var(--night-ink);
+}
+
+.landing-nav ul a[aria-current]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--pulse);
+}
+
+.landing-nav-cta {
+  justify-self: end;
+  padding: 10px 18px;
+  border: 1.5px solid rgba(255, 84, 104, 0.7);
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.landing-nav-cta:hover {
+  background: rgba(255, 84, 104, 0.14);
+  border-color: var(--pulse);
+}
+
+.landing :focus-visible {
+  outline: 3px solid var(--night-ink);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* Home */
+
+.landing-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: 100dvh;
+  padding: calc(var(--nav-h) + 24px) clamp(20px, 5vw, 72px) 64px;
+  overflow: hidden;
+}
+
+.landing-art {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
+
+.landing-art img {
+  object-fit: cover;
+  object-position: 72% center;
+}
+
+/* Keeps the text readable where the artwork's chat bubbles sit behind it. */
+.landing-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, rgba(0, 19, 31, 0.9) 0%, rgba(0, 19, 31, 0.6) 40%, rgba(0, 19, 31, 0) 64%);
+  pointer-events: none;
+}
+
+.landing-hero-text {
+  max-width: min(60rem, 64vw);
+}
+
+/* Three lines (one per span). The size follows the width and the height of the window, so the
+   headline stays as big as possible without running off a short or zoomed-in screen. */
+.landing-hero h1 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(56px, min(10.4vw, 17.5vh), 230px);
+  font-weight: 800;
+  font-variation-settings: "opsz" 72;
+  line-height: 0.88;
+  letter-spacing: -0.005em;
+}
+
+.landing-hero h1 span {
+  display: block;
+  white-space: nowrap;
+}
+
+.landing-lead {
+  max-width: 34rem;
+  margin: 32px 0 0;
+  font-size: clamp(19px, 1.45vw, 23px);
+  line-height: 1.55;
+  color: var(--night-soft);
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+  margin-top: 40px;
+}
+
+.landing-cta {
+  display: inline-flex;
+  align-items: center;
+  padding: 18px 32px;
+  border-radius: 999px;
+  background: var(--pulse);
+  color: #1b0208 !important;
+  font-size: 19px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.landing-cta:hover {
+  background: #ff7181;
+}
+
+.landing-cta:active {
+  transform: translateY(1px);
+}
+
+.landing-more {
+  font-size: 18px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 84, 104, 0.6);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+.landing-more:hover {
+  text-decoration-color: var(--pulse);
+}
+
+/* About */
+
+.landing-about {
+  scroll-margin-top: var(--nav-h);
+  display: grid;
+  gap: clamp(48px, 7vw, 88px);
+  padding: clamp(72px, 10vw, 140px) clamp(20px, 5vw, 72px);
+  background: var(--night-2);
+  border-top: 1px solid var(--night-rule);
+}
+
+.about-intro {
+  max-width: 60rem;
+}
+
+.landing-about h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(56px, 7vw, 112px);
+  font-weight: 800;
+  font-variation-settings: "opsz" 72;
+  line-height: 0.9;
+  text-wrap: balance;
+}
+
+.about-intro p {
+  max-width: 40rem;
+  margin: 28px 0 0;
+  font-size: clamp(19px, 1.4vw, 22px);
+  line-height: 1.6;
+  color: var(--night-soft);
+}
+
+.landing-about h3 {
+  margin: 0 0 22px;
+  font-family: var(--display);
+  font-size: clamp(32px, 3vw, 44px);
+  font-weight: 700;
+  font-variation-settings: "opsz" 48;
+  line-height: 1;
+}
+
+.about-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  border-top: 1px solid var(--night-rule);
+}
+
+.about-steps li {
+  counter-increment: step;
+  padding: 22px 24px 4px 0;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--night-soft);
+}
+
+.about-steps li + li {
+  padding-left: 24px;
+  border-left: 1px solid var(--night-rule);
+}
+
+.about-steps li::before {
+  content: counter(step);
+  display: block;
+  margin-bottom: 12px;
+  font-family: var(--display);
+  font-size: 64px;
+  font-weight: 800;
+  font-variation-settings: "opsz" 72;
+  line-height: 1;
+  color: var(--pulse);
+}
+
+.about-steps strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 19px;
+  color: var(--night-ink);
+}
+
+.about-results {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+  margin: 0;
+}
+
+.about-results div {
+  padding-top: 18px;
+  border-top: 1px solid var(--night-rule);
+}
+
+.about-results dt {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--night-ink);
+}
+
+.about-results dd {
+  margin: 8px 0 0;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--night-soft);
+}
+
+.about-num {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--display);
+  font-size: clamp(56px, 5.5vw, 84px);
+  font-weight: 800;
+  font-variation-settings: "opsz" 72;
+  line-height: 1;
+  color: var(--night-ink);
+}
+
+.about-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(32px, 5vw, 72px);
+}
+
+.about-split p,
+.about-list {
+  max-width: 36rem;
+  font-size: 18px;
+  line-height: 1.65;
+  color: var(--night-soft);
+}
+
+.about-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.about-list a {
+  color: var(--night-ink);
+  font-weight: 650;
+  text-decoration-color: rgba(255, 84, 104, 0.6);
+  text-underline-offset: 4px;
+}
+
+.about-end {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.landing-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 24px clamp(20px, 5vw, 72px) 32px;
+  border-top: 1px solid var(--night-rule);
+  font-size: 14px;
+  color: var(--night-soft);
+}
+
+/* Smaller screens */
+
+@media (max-width: 1100px) {
+  .about-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .about-steps li:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .about-steps li:nth-child(n + 3) {
+    border-top: 1px solid var(--night-rule);
+    margin-top: 8px;
+  }
+}
+
+@media (max-width: 860px) {
+  .landing {
+    --nav-h: 64px;
+  }
+
+  .landing-nav {
+    grid-template-columns: auto 1fr auto;
+    gap: 16px;
+  }
+
+  .landing-nav ul {
+    justify-content: flex-end;
+    gap: 18px;
+  }
+
+  .landing-nav-cta {
+    display: none;
+  }
+
+  .landing-brand {
+    font-size: 26px;
+  }
+
+  /* The artwork becomes a band under the bar, the text sits below it on the navy ground. */
+  .landing-hero {
+    display: block;
+    min-height: 0;
+    padding: var(--nav-h) 0 56px;
+  }
+
+  .landing-art {
+    position: relative;
+    inset: auto;
+    z-index: 0;
+    height: min(42vh, 340px);
+  }
+
+  .landing-art img {
+    object-position: 80% center;
+  }
+
+  .landing-hero::after {
+    display: none;
+  }
+
+  .landing-hero-text {
+    max-width: none;
+    padding: 28px 20px 0;
+  }
+
+  .landing-hero h1 {
+    font-size: clamp(46px, 15.6vw, 120px);
+  }
+
+  .about-steps,
+  .about-results,
+  .about-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .about-steps li,
+  .about-steps li + li {
+    padding: 20px 0 8px;
+    border-left: 0;
+    border-top: 1px solid var(--night-rule);
+    margin-top: 0;
+  }
+
+  .about-steps {
+    border-top: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-nav,
+  .landing-cta,
+  .landing-nav ul a {
+    transition: none;
+  }
+}

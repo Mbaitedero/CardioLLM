@@ -117,7 +117,7 @@ The demo ECGs exported by notebook 01 (`models/ecg/samples/`), so the interface 
   },
   "risk_findings": null,
   "sources": [
-    {"n": 1, "title": "Atrial fibrillation (AFib)", "source": "CardioLLM seed notes ...", "url": "", "score": 0.82}
+    {"n": 1, "title": "Atrial Fibrillation", "source": "MedlinePlus, U.S. National Library of Medicine", "url": "https://medlineplus.gov/atrialfibrillation.html", "score": 0.82}
   ],
   "safety_notes": [],
   "disclaimer": "CardioLLM is an educational project, not a medical device. ..."

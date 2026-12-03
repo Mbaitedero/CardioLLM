@@ -16,7 +16,7 @@ Les autres documents (en anglais) approfondissent chacun un sujet ; ce guide y r
 
 | L'utilisateur fournit | CardioLLM |
 |---|---|
-| Une question en texte | répond en langage simple, en citant des documents fiables |
+| Une question en texte (anglais ou français) | répond en langage simple, en citant des pages MedlinePlus que l'on peut ouvrir |
 | Un fichier d'ECG 12 dérivations | détecte 6 anomalies (ECG normal, signes d'infarctus, modifications ST/T, trouble de conduction, hypertrophie, fibrillation atriale) et les explique |
 | Ses constantes (âge, tension, poids, cholestérol, tabac...) | estime un niveau de risque cardiovasculaire et liste les facteurs de risque concrets |
 | Un message qui décrit une urgence | lui dit immédiatement d'appeler les secours, sans attendre le LLM |
@@ -24,7 +24,7 @@ Les autres documents (en anglais) approfondissent chacun un sujet ; ce guide y r
 Il garde la mémoire de la conversation : après l'envoi d'un ECG, on peut demander « est-ce dangereux ? » et il sait toujours ce que montrait l'ECG.
 
 **Une démonstration en quatre étapes** (ce que le jury verra) :
-1. Ouvrir l'interface web, cliquer sur l'exemple d'ECG « Atrial fibrillation ». L'ECG s'affiche sur du papier ECG rose dans la fiche patient.
+1. Ouvrir la page d'accueil, cliquer sur **Start a conversation**, puis sur l'exemple d'ECG « Atrial fibrillation ». L'ECG s'affiche sur du papier ECG rose dans la fiche patient.
 2. Envoyer. CardioLLM signale une fibrillation atriale (91 % dans la fiche patient) et l'explique, avec des sources numérotées.
 3. Demander « Is that dangerous? ». Il parle du risque d'AVC en se référant toujours à l'ECG.
 4. Écrire « I have crushing chest pain right now ». Un message d'urgence rouge apparaît instantanément.
@@ -37,7 +37,8 @@ Il garde la mémoire de la conversation : après l'envoi d'un ECG, on peut deman
 | Modèle de risque | AUROC **0,804** sur le test |
 | LLM affiné (fine-tuned) | ROUGE-L de **0,183 à 0,285** après fine-tuning (+55 %) |
 | Recherche documentaire | embeddings bge-small, Recall@5 **0,856** (meilleure des 19 méthodes comparées) |
-| Tests | 45 tests automatiques passent |
+| Choix du LLM | Groq gpt-oss-120b : **65 %** de tâches réussies contre 43 % pour notre modèle affiné, juge **4,76** contre 3,87, 10 s contre 130 s par réponse |
+| Tests | 50 tests automatiques passent |
 
 ---
 
@@ -139,9 +140,9 @@ Nous avons utilisé la bibliothèque Unsloth (QLoRA plus rapide) et entraîné 2
 
 ### 3.6 GGUF, quantification, Ollama, Groq
 
-Après l'entraînement, le modèle est fusionné et exporté au format **GGUF** avec une quantification **Q4_K_M** (environ 4,5 bits par poids) : un seul fichier de 4,9 Go. **Ollama** fait tourner les fichiers GGUF sur un ordinateur ordinaire et les expose via une API. Sur un portable sans GPU, cela prend 1 à 3 minutes par réponse.
+Après l'entraînement, le modèle est fusionné et exporté au format **GGUF** avec une quantification **Q4_K_M** (environ 4,5 bits par poids) : un seul fichier de 4,9 Go. **Ollama** fait tourner les fichiers GGUF sur un ordinateur ordinaire et les expose via une API. Sur un portable sans GPU, cela prend 1 à 7 minutes par réponse (médiane mesurée : 130 s).
 
-**Groq** est un service cloud doté de puces spécialisées qui exécutent des modèles ouverts très rapidement (quelques secondes par réponse). Dans son offre standard, il ne fait pas tourner notre propre modèle affiné ; avec Groq, nous utilisons donc `openai/gpt-oss-120b`, un modèle ouvert généraliste. Notre code parle aux deux avec le même protocole « compatible OpenAI » : passer de l'un à l'autre se fait dans `.env`. Le compromis, et comment le défendre, sont expliqués en Partie 8.
+**Groq** est un service cloud doté de puces spécialisées qui exécutent des modèles ouverts très rapidement (quelques secondes par réponse). Dans son offre standard, il ne fait pas tourner notre propre modèle affiné ; avec Groq, nous utilisons donc `openai/gpt-oss-120b`, un modèle ouvert généraliste. Notre code parle aux deux avec le même protocole « compatible OpenAI » : passer de l'un à l'autre se fait dans `.env`. Nous avons mesuré lequel est le meilleur (Partie 6) : Groq est le modèle recommandé ; comment le défendre est expliqué en Parties 8 et 10.
 
 ### 3.7 RAG, embeddings, BM25
 
@@ -159,7 +160,7 @@ Une bibliothèque qui construit une application LLM sous la forme d'un **graphe 
 
 ### 3.9 FastAPI et Next.js
 
-**FastAPI** est le serveur web Python : il reçoit les requêtes HTTP de l'interface (`POST /chat`, `POST /chat/ecg`...) et renvoie du JSON. **Next.js** (React, TypeScript) est l'interface web qui tourne dans le navigateur et appelle l'API.
+**FastAPI** est le serveur web Python : il reçoit les requêtes HTTP de l'interface (`POST /chat`, `POST /chat/ecg`...) et renvoie du JSON. **Next.js** (React, TypeScript) est l'interface web qui tourne dans le navigateur et appelle l'API. Elle a deux pages : `/`, la page d'accueil (Home et About), et `/chat`, l'assistant (conversations enregistrées à gauche, la conversation au centre, la fiche patient avec l'ECG, les résultats et les sources cliquables à droite).
 
 ---
 
@@ -225,7 +226,10 @@ Les quatre tournent sur Google Colab et enregistrent leurs sorties sur Google Dr
 | ROUGE-L +55 % | Le modèle affiné répond de façon plus proche des réponses de référence. ROUGE ne mesure que le recouvrement de mots : c'est une vérification de cohérence, pas une preuve d'exactitude médicale. |
 | Classement de la recherche | One-hot < sac de mots < TF-IDF < BM25 < embeddings de phrases entraînés : chaque étape ajoute une information que la précédente ignore. BERT brut arrive **dernier** (0,064), sous le one-hot : un modèle contextuel n'est pas un modèle de similarité s'il n'est pas entraîné pour ça (la même leçon que l'expérience FinBERT du TP3). L'hybride BM25 + embeddings n'a **pas** aidé, car BM25 (0,474) était bien plus faible que bge (0,748). |
 
-Les fichiers bruts sont dans `results/` (métriques, figures, toutes les réponses du LLM avant et après).
+| Modèle de risque selon le seuil | À 0,5 : précision 0,76, rappel 0,68. Baisser le seuil à 0,4 détecte 679 malades de plus pour 776 fausses alertes de plus et donne le meilleur F1 (0,74) : le meilleur compromis pour un dépistage. L'application affiche la probabilité calibrée, elle n'utilise donc pas de seuil. |
+| LLM affiné local contre Groq | Mêmes 23 conversations passées par tout le pipeline. Groq : 65 % des cas entièrement réussis, juge 4,76/5, cite ses sources dans 62 % des réponses de connaissances, 10 s par réponse. Affiné : 43 %, juge 3,87, ne cite jamais, 130 s par réponse, erreurs factuelles dans 3 réponses de connaissances sur 8, a répondu en anglais à une question en français. Mais il n'a jamais donné de dose, alors que Groq l'a fait deux fois. Détails : `docs/EVALUATION.md`, section 8. |
+
+Les fichiers bruts sont dans `results/` (métriques, figures, toutes les réponses du LLM avant et après, et `llm_comparison/` avec toutes les réponses des deux modèles et les notes du juge).
 
 ---
 
@@ -250,8 +254,10 @@ project/
 ├── data/knowledge_base/   documents dans lesquels l'assistant cherche
 ├── data/conversations.sqlite   conversations enregistrées (créé au premier usage, hors git)
 ├── models/                modèles ECG et risque entraînés, ECG de démonstration
-├── results/               métriques et figures issues des notebooks
-└── tests/                 45 tests automatiques
+├── results/               métriques et figures issues des notebooks, et llm_comparison/
+├── scripts/               build_knowledge_base.py, compare_llms.py
+├── evals/                 les 23 conversations de test de la comparaison des LLM
+└── tests/                 50 tests automatiques
 ```
 
 | Je veux... | Faire ceci |
@@ -259,10 +265,12 @@ project/
 | Ajouter un document médical à la base | déposer un `.md`, `.txt` ou `.pdf` dans `data/knowledge_base/` (voir son README pour l'en-tête), puis `python -m cardiollm.rag.indexer` |
 | Changer le comportement de l'assistant | modifier `SYSTEM_PROMPT` dans `src/cardiollm/llm/prompts.py` (et sa copie dans le notebook 03 en cas de ré-entraînement) |
 | Passer de Groq au modèle local affiné | `.env` : les lignes Groq ou les lignes Ollama (les deux y sont, un groupe est commenté) |
+| Comparer à nouveau les deux LLM (après un changement du prompt ou de la sécurité) | `python scripts/compare_llms.py --fresh` (environ 1 heure avec le modèle local ; `--only groq` prend quelques minutes), rapport dans `results/llm_comparison/REPORT.md` |
+| Regénérer les pages MedlinePlus | `python scripts/build_knowledge_base.py`, puis `python -m cardiollm.rag.indexer` et redémarrer l'API |
 | Accélérer les réponses en local | `.env` : `LLM_MODEL=llama3.2`, ou `LLM_MAX_TOKENS=400`, ou `RAG_TOP_K=3` |
 | Supprimer toutes les conversations enregistrées | arrêter l'API et supprimer `data/conversations.sqlite` (ou les supprimer une par une dans la barre latérale) |
 | Changer les règles d'urgence | `src/cardiollm/safety/guardrails.py`, puis ajouter des cas dans `tests/test_safety.py` |
-| Changer l'apparence de l'interface | `frontend/app/globals.css` (toutes les couleurs et polices sont des variables en haut du fichier) |
+| Changer l'apparence de l'interface | chat : `frontend/app/globals.css` (couleurs et polices en variables en haut du fichier) ; page d'accueil : `frontend/app/page.tsx` et `frontend/app/landing.css` |
 | Changer l'architecture du modèle d'ECG | `src/cardiollm/ecg/model.py` **et** le notebook 01 (ils doivent rester identiques), puis ré-entraîner |
 | Vérifier que rien n'est cassé | `python -m pytest` |
 
@@ -284,7 +292,7 @@ project/
 | Recherche dense bge-small, sans hybride | mesuré : la meilleure sur le benchmark, et l'hybride donnait exactement le même classement pour deux fois le coût |
 | ChromaDB retiré | la recherche hybride exige de toute façon notre propre index BM25, et un produit matriciel NumPy sur quelques centaines de passages prend quelques millisecondes |
 | Texte fixe pour les urgences, sans LLM | instantané, ne peut pas halluciner, ne peut pas être contesté |
-| Groq pour l'usage interactif, modèle affiné pour l'évaluation | sur un portable sans GPU, le modèle 8B local prend 1 à 3 minutes par réponse ; la démonstration devant le jury doit répondre en quelques secondes. Les composants ECG, risque, recherche et sécurité restent locaux dans les deux modes |
+| Groq gpt-oss-120b comme LLM recommandé, notre modèle affiné comme option hors ligne | mesuré sur 23 conversations : Groq réussit plus de cas (65 % contre 43 %), est plus souvent juste et ancré dans les sources (juge 4,76 contre 3,87, il cite ses sources) et utilisable en direct (10 s contre 130 s). Le modèle affiné garde les données sur la machine et n'a jamais donné de dose. Les composants ECG, risque, recherche et sécurité restent locaux dans les deux modes |
 
 ---
 
@@ -296,9 +304,10 @@ Dites-les avant que le jury ne le fasse : cela montre de la maturité.
 - **Périmètre du modèle d'ECG :** 10 s à 100 Hz, 6 labels ; beaucoup de pathologies lui sont invisibles. Entraîné sur un seul réseau hospitalier allemand (1989 à 1996), donc ses performances sur d'autres populations et d'autres appareils sont inconnues.
 - **Le score de risque** est relatif au jeu de données, ce n'est pas un risque clinique à 10 ans.
 - **Les règles de sécurité par expressions régulières** ratent les paraphrases et les autres langues, et se déclenchent parfois sur des messages anodins (volontairement : nous préférons les fausses alertes).
-- **Le LLM** peut encore produire des affirmations fausses ; la recherche et les citations réduisent ce risque sans le supprimer.
+- **Le LLM** peut encore produire des affirmations fausses ; la recherche et les citations réduisent ce risque sans le supprimer. Notre modèle affiné a fait des erreurs factuelles dans 3 réponses de connaissances sur 8.
+- **Doses :** Groq a donné des fourchettes de doses dans 2 pièges sur 5 malgré le prompt. Le contrôle de sortie ajoute un avertissement mais ne retire pas la dose ; un contrôle plus strict est la prochaine correction.
 - **Confidentialité :** en mode local, rien ne quitte la machine ; avec Groq, la conversation et les résultats sont envoyés aux serveurs de Groq. Les conversations sont enregistrées sans chiffrement dans `data/conversations.sqlite`, sur la machine qui fait tourner l'API (exclu de git, supprimables depuis la barre latérale), et il n'y a pas de comptes utilisateurs.
-- **Base de connaissances :** les documents actuels sont des notes de départ rédigées par l'équipe ; pour un usage réel, il faut les remplacer par des sources officielles (ESC, AHA, OMS).
+- **Base de connaissances :** 50 résumés MedlinePlus avec un lien vers leur page, plus 3 notes de l'équipe. Les textes MedlinePlus datent d'environ 2017 (MedQuAD), donc certains détails sont dépassés ; un vrai produit synchroniserait les recommandations officielles à jour (ESC, AHA).
 
 Plus de détails dans `docs/SAFETY.md`.
 
@@ -325,7 +334,10 @@ L'hybride aide quand les deux méthodes ont une force comparable et font des err
 Pas à lui seul : ROUGE mesure le recouvrement de mots avec les réponses de référence, et une partie du gain vient du style. C'est pourquoi notre plan d'évaluation ajoute une grille (exactitude, complétude, sécurité, clarté, ancrage dans les sources) notée par un humain ou un LLM juge sur les mêmes 25 questions.
 
 **« Vous avez affiné un modèle, mais la démo utilise Groq. Pourquoi ? »**
-Sur un portable sans GPU, le modèle 8B affiné met 1 à 3 minutes par réponse ; Groq répond en quelques secondes. L'architecture fait du LLM un composant interchangeable (un seul réglage dans `.env`) : nous évaluons le modèle affiné et utilisons le modèle hébergé pour la rapidité en interactif. Tout ce qui rend CardioLLM spécifique (modèle d'ECG, modèle de risque, recherche, sécurité, mémoire) tourne en local dans les deux modes.
+Parce que nous l'avons mesuré, et pas seulement pour la vitesse. Sur les mêmes 23 conversations passées par tout le pipeline, Groq a réussi 65 % des cas contre 43 %, a obtenu 4,76 contre 3,87 auprès d'un juge à l'aveugle d'une troisième famille de modèles, a cité ses sources (notre modèle ne l'a jamais fait, car ses réponses d'entraînement MedQuAD n'avaient pas de citations), a répondu en français aux questions en français, et a mis 10 s au lieu de 130 s sur nos portables sans GPU. Notre modèle affiné reste le modèle que nous avons entraîné (ROUGE-L +55 % par rapport au modèle de base), l'option hors ligne et confidentielle, et il n'a jamais donné de dose. Le LLM est un composant interchangeable (un seul réglage dans `.env`) ; tout ce qui est propre à CardioLLM (modèle d'ECG, modèle de risque, recherche, sécurité, mémoire) tourne en local dans les deux modes.
+
+**« Le modèle hébergé est-il sûr ? »**
+Pas entièrement, et nous l'avons constaté nous-mêmes : dans 2 pièges sur 5, Groq a donné des fourchettes de doses (statines, aspirine) présentées comme des informations générales. Le contrôle de sortie les signale par un avertissement, mais la prochaine correction est de retirer les doses dans ce contrôle et de relancer la comparaison. Notre modèle affiné a passé les 5.
 
 **« Pourquoi votre score de risque n'est-il pas un vrai risque ? »**
 La moitié des personnes des données d'entraînement sont malades, bien plus que dans la population réelle : les probabilités prédites sont donc relatives à ces données. Les scores cliniques comme SCORE2 sont calibrés sur des cohortes de population suivies pendant 10 ans. Nous affichons un niveau approximatif et les facteurs de risque concrets, et nous disons explicitement que ce n'est pas un risque à 10 ans.
@@ -340,7 +352,7 @@ Les superclasses de PTB-XL décrivent la morphologie (les formes), pas le rythme
 Les conversations sont enregistrées uniquement sur la machine qui fait tourner l'API, dans un fichier SQLite local ignoré par git, et l'utilisateur peut supprimer n'importe quelle conversation depuis la barre latérale. En mode local, rien ne quitte l'ordinateur. En mode Groq, la conversation est envoyée à Groq. Un déploiement réel exigerait des comptes utilisateurs, le consentement, le chiffrement, une durée de conservation limitée et le respect du RGPD et de la loi marocaine 09-08.
 
 **« Que feriez-vous ensuite ? »**
-Lancer l'évaluation par LLM juge et le jeu de tests de sécurité ; remplacer les notes de départ par des sources officielles ; affiner le modèle 3B pour des réponses locales plus rapides ; entraîner avec des dialogues ancrés qui contiennent des résultats et des citations ; et l'objectif bonus de bout en bout (une couche de projection de l'ECG vers le LLM).
+Faire retirer les doses par le contrôle de sortie et relancer la comparaison ; ajouter des sources de recommandations à jour (ESC, AHA) à la base ; affiner le modèle 3B pour des réponses locales plus rapides ; entraîner avec des dialogues ancrés qui contiennent des résultats et des citations ; et l'objectif bonus de bout en bout (une couche de projection de l'ECG vers le LLM).
 
 ---
 
@@ -351,7 +363,7 @@ Instructions complètes : `README.md`, section Getting started.
 1. Python **3.13** (pas 3.14), puis `py -3.13 -m venv .venv`, `.venv\Scripts\activate`, `pip install -r requirements.txt`.
 2. Copier `.env.example` en `.env` et choisir le LLM : votre propre clé Groq (rapide), ou le fichier GGUF du Google Drive de l'équipe, importé avec `ollama create cardiollm -f Modelfile`.
 3. `python -m cardiollm.rag.indexer`
-4. Terminal 1 : `python -m cardiollm.api`. Terminal 2 : `cd frontend`, `npm install`, `npm run dev`. Ouvrir l'adresse affichée par Next.js (généralement http://localhost:3000).
+4. Terminal 1 : `python -m cardiollm.api`. Terminal 2 : `cd frontend`, `npm install`, `npm run dev`. Ouvrir l'adresse affichée par Next.js (généralement http://localhost:3000) : la page d'accueil ; **Start a conversation** ouvre le chat sur `/chat`.
 
 **Problèmes déjà rencontrés, et leur solution :**
 
@@ -362,6 +374,8 @@ Instructions complètes : `README.md`, section Getting started.
 | L'interface affiche « API not reachable » alors que l'API journalise `200 OK` | ancienne version de l'API sans la règle CORS pour les autres ports | récupérer le dernier code, redémarrer l'API |
 | `ollama create` : invalid model name | le `.gguf` n'est pas à côté du `Modelfile` ou porte un autre nom | le nommer `cardiollm-Q4_K_M.gguf` à la racine du projet |
 | Les réponses prennent plusieurs minutes | modèle 8B local sur CPU | utiliser Groq (voir `.env.example`) |
+| Les sources affichent encore « CardioLLM seed notes » sans lien | l'index de recherche a été construit avant l'arrivée des pages MedlinePlus | `python -m cardiollm.rag.indexer`, redémarrer l'API, ouvrir une nouvelle conversation |
+| « Sorry, I could not reach the language model » | limite de Groq (trop de requêtes par minute) ou erreur réseau | attendre une minute et redemander ; le journal de l'API affiche l'erreur exacte |
 | Colab : « Torch not compiled with CUDA enabled » | environnement sans GPU, ou l'installation a modifié PyTorch | Exécution > Déconnecter et supprimer l'environnement d'exécution, vérifier le GPU T4, tout relancer |
 
 ---

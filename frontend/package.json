@@ -9,6 +9,8 @@
     "start": "next start"
   },
   "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.0",
+    "@fontsource-variable/big-shoulders": "^5.3.0",
     "@fontsource-variable/familjen-grotesk": "^5.3.0",
     "@fontsource-variable/newsreader": "^5.3.0",
     "lucide-react": "^1.87.0",
