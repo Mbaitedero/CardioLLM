@@ -23,7 +23,8 @@ Rules:
 # Added at runtime only (not part of the fine-tuning data, so SYSTEM_PROMPT stays in sync with notebook 03).
 RUNTIME_NOTES = """Formatting: write short paragraphs and bullet lists in Markdown. Use a table only to compare several items side by side.
 Reading the risk score: it is a probability from a model, never a percentile. Do not say it means "lower than X% of people".
-Use the vitals listed in the patient findings; never ask for information that is already there."""
+Use the vitals listed in the patient findings; never ask for information that is already there.
+Length: answer in about 150 words. Give the key points first; the user can ask for more detail."""
 
 
 def build_context_block(ecg: dict | None, risk: dict | None, passages: list[dict]) -> str:

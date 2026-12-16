@@ -22,14 +22,21 @@ LOG=results/llm_local/run.log
 run() {
   local name=$1 model=$2
   shift 2
+  if ! ollama list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx -e "$model" -e "$model:latest"; then
+    echo "=== $(date '+%F %T') skip $name: $model is not downloaded (ollama pull $model)" | tee -a "$LOG"
+    return
+  fi
   echo "=== $(date '+%F %T') start $name ($model)" | tee -a "$LOG"
   "$PY" scripts/compare_llms.py --only local --local-model "$model" --out "results/llm_local/$name" "$@" 2>&1 | tee -a "$LOG"
   ollama stop "$model" >/dev/null 2>&1   # free the memory before the next model
   echo "=== $(date '+%F %T') end $name" | tee -a "$LOG"
 }
 
-# Fastest first, so the first results arrive early.
-run qwen3.5-4b  qwen3.5:4b  "$@"
+# Fastest first, so the first results arrive early. Models that are not downloaded are skipped.
+# Qwen3.5 thinks by default; through Ollama's OpenAI endpoint the answer then comes back empty
+# (the text goes to a separate "reasoning" field), so thinking is switched off. gpt-oss cannot
+# switch it off, only lower it.
+run qwen3.5-4b  qwen3.5:4b  --local-reasoning-effort none "$@"
 run phi4-mini   phi4-mini   "$@"
 run cardiollm   cardiollm   "$@"
 run gpt-oss-20b gpt-oss:20b --local-reasoning-effort low --local-max-tokens 2000 "$@"
