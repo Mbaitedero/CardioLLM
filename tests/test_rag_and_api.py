@@ -110,3 +110,25 @@ def test_search_merges_passages_of_the_same_document(monkeypatch):
     assert [d["title"] for d in out] == ["afib.md", "hf.md"]
     assert out[0]["text"] == "A\n[...]\nB"  # reading order, merged
     assert out[0]["url"] == "https://x/afib.md"
+
+
+def test_streaming_endpoints(monkeypatch):
+    from cardiollm.api import main
+    from tests.test_graph import make_bot
+
+    bot, _ = make_bot()
+    monkeypatch.setattr(main, "CardioAssistant", lambda **kw: bot)
+    with TestClient(main.app) as client:
+        r = client.post("/chat/stream", json={"message": "What is AFib?"})
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/x-ndjson")
+        events = [json.loads(line) for line in r.text.splitlines() if line.strip()]
+        assert events[-1]["type"] == "done" and events[-1]["answer"]
+        assert any(e["type"] == "token" for e in events)
+
+        buf = io.BytesIO()
+        np.save(buf, np.zeros((1000, 12), dtype=np.float32))
+        r = client.post("/chat/ecg/stream", files={"file": ("ecg.npy", buf.getvalue())},
+                        data={"message": "Explain", "thread_id": events[-1]["thread_id"]})
+        last = json.loads(r.text.strip().splitlines()[-1])
+        assert last["type"] == "done" and last["ecg_findings"]["positive_labels"] == ["AFIB"]
+        assert client.post("/chat/ecg/stream", files={"file": ("ecg.txt", b"nope")}, data={"message": "x"}).status_code == 422

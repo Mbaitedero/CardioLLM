@@ -49,6 +49,7 @@ export interface ChatResponse {
   risk_findings: RiskFindings | null;
   sources: Source[];
   safety_notes: string[];
+  doses_removed?: number;
   disclaimer: string;
 }
 
@@ -92,13 +93,15 @@ export async function fetchSample(file: string): Promise<Blob> {
   return res.blob();
 }
 
-export async function sendMessage(args: {
+export interface ChatArgs {
   message: string;
   threadId: string | null;
   vitals: Vitals | null;
   ecg: { blob: Blob; name: string; samplingRate: number } | null;
-}): Promise<ChatResponse> {
-  let res: Response;
+}
+
+async function postChat(args: ChatArgs, stream: boolean): Promise<Response> {
+  const suffix = stream ? "/stream" : "";
   try {
     if (args.ecg) {
       const form = new FormData();
@@ -107,19 +110,73 @@ export async function sendMessage(args: {
       form.append("sampling_rate", String(args.ecg.samplingRate));
       if (args.threadId) form.append("thread_id", args.threadId);
       if (args.vitals) form.append("vitals", JSON.stringify(args.vitals));
-      res = await fetch(`${API_URL}/chat/ecg`, { method: "POST", body: form });
-    } else {
-      res = await fetch(`${API_URL}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: args.message, thread_id: args.threadId, vitals: args.vitals }),
-      });
+      return await fetch(`${API_URL}/chat/ecg${suffix}`, { method: "POST", body: form });
     }
+    return await fetch(`${API_URL}/chat${suffix}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: args.message, thread_id: args.threadId, vitals: args.vitals }),
+    });
   } catch {
     throw new Error(`Can't reach the CardioLLM API at ${API_URL}. Start it with: python -m cardiollm.api`);
   }
+}
+
+export async function sendMessage(args: ChatArgs): Promise<ChatResponse> {
+  const res = await postChat(args, false);
   if (!res.ok) throw new Error(await readError(res));
   return res.json();
+}
+
+type StreamEvent =
+  | { type: "token"; text: string }
+  | ({ type: "done" } & ChatResponse)
+  | { type: "error"; message: string };
+
+/**
+ * Like sendMessage, but calls onText with the answer written so far while the model writes it
+ * (one JSON object per line from /chat/stream). The text has already been through the dose
+ * guard on the server. Resolves with the final response, exactly as sendMessage would.
+ */
+export async function streamMessage(args: ChatArgs, onText: (soFar: string) => void): Promise<ChatResponse> {
+  const res = await postChat(args, true);
+  if (res.status === 404 || res.status === 405) return sendMessage(args); // older API without streaming
+  if (!res.ok) throw new Error(await readError(res));
+
+  let text = "";
+  let final: ChatResponse | null = null;
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const ev = JSON.parse(line) as StreamEvent;
+    if (ev.type === "token") {
+      text += ev.text;
+      onText(text);
+    } else if (ev.type === "done") {
+      const { type: _type, ...response } = ev;
+      final = response;
+    } else if (ev.type === "error") {
+      throw new Error(ev.message);
+    }
+  };
+
+  if (!res.body) {
+    (await res.text()).split("\n").forEach(handle);
+  } else {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      lines.forEach(handle);
+      if (done) break;
+    }
+    handle(buffer);
+  }
+  if (!final) throw new Error("The answer stopped before it was complete. Please try again.");
+  return final;
 }
 
 // Saved conversations (ChatGPT-style sidebar)

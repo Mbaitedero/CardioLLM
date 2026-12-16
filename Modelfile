@@ -21,4 +21,6 @@ PARAMETER stop "<|start_header_id|>"
 PARAMETER stop "<|end_header_id|>"
 PARAMETER stop "<|eot_id|>"
 PARAMETER temperature 0.2
-PARAMETER num_ctx 4096
+# 8192 tokens: the system prompt, the findings, the passages and the chat history must all fit.
+# With 4096, long chats went over the limit and Ollama silently cut the START of the prompt (the rules).
+PARAMETER num_ctx 8192

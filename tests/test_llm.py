@@ -61,3 +61,52 @@ def test_empty_answer_is_an_error(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda url, **kw: httpx.Response(200, json={"choices": [{"message": {"content": None}}]}, request=httpx.Request("POST", url)))
     with pytest.raises(LLMError):
         ChatLLM(base_url="http://x/v1").chat([])
+
+
+class _FakeStream:
+    """Stands in for httpx.stream(...): a context manager with status_code and iter_lines()."""
+
+    def __init__(self, lines, status_code=200):
+        self.lines, self.status_code, self.text = lines, status_code, ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def iter_lines(self):
+        yield from self.lines
+
+    def read(self):
+        return b""
+
+
+def test_stream_yields_pieces_and_usage(monkeypatch):
+    sent = {}
+    lines = [
+        'data: {"choices": [{"delta": {"role": "assistant"}}]}',
+        'data: {"choices": [{"delta": {"content": "Hel"}}]}',
+        "",
+        'data: {"choices": [{"delta": {"content": "lo"}}]}',
+        'data: {"choices": [], "usage": {"completion_tokens": 2}}',
+        "data: [DONE]",
+    ]
+
+    def fake_stream(method, url, json, headers, timeout):
+        sent.update(json)
+        return _FakeStream(lines)
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+    llm = ChatLLM(base_url="http://x/v1", model="m")
+    assert list(llm.stream([{"role": "user", "content": "hi"}])) == ["Hel", "lo"]
+    assert sent["stream"] is True and llm.last_usage == {"completion_tokens": 2}
+
+
+def test_stream_errors_become_llm_errors(monkeypatch):
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: _FakeStream([], status_code=400))
+    with pytest.raises(LLMError):
+        list(ChatLLM(base_url="http://x/v1").stream([]))
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: _FakeStream(["data: [DONE]"]))
+    with pytest.raises(LLMError):  # nothing written: same as an empty answer
+        list(ChatLLM(base_url="http://x/v1").stream([]))

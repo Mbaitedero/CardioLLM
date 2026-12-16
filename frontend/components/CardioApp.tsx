@@ -20,6 +20,7 @@ import {
   getThread,
   listThreads,
   sendMessage,
+  streamMessage,
 } from "@/lib/api";
 import { EcgSignal, guessSamplingRate, parseEcg } from "@/lib/ecg";
 import { labelName } from "@/lib/labels";
@@ -86,7 +87,8 @@ export default function CardioApp() {
   const [vitals, setVitals] = useState<Vitals | null>(null);
   const [lastVitals, setLastVitals] = useState<Vitals | null>(null);
   const [vitalsOpen, setVitalsOpen] = useState(false);
-  const [pending, setPending] = useState<{ startedAt: number; label: string } | null>(null);
+  // streaming: the first words have arrived, so the loader gives way to the answer being written
+  const [pending, setPending] = useState<{ startedAt: number; label: string; streaming?: boolean } | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null | "offline">(null);
   const [samples, setSamples] = useState<Sample[]>([]);
@@ -190,7 +192,13 @@ export default function CardioApp() {
   const run = async (userTurn: TurnData, payload: Parameters<typeof sendMessage>[0], assistantId: string) => {
     setPending({ startedAt: Date.now(), label: payload.ecg ? "Reading the ECG and writing an answer" : "Writing an answer" });
     try {
-      const r = await sendMessage(payload);
+      const r = await streamMessage(payload, (soFar) => {
+        setPending((p) => (p && !p.streaming ? { ...p, streaming: true } : p));
+        setTurns((t) => [
+          ...t.filter((x) => x.id !== assistantId),
+          { id: assistantId, role: "assistant", text: soFar, time: Date.now(), streaming: true },
+        ]);
+      });
       applyResponse(r);
       setTurns((t) => [...t.filter((x) => x.id !== assistantId), { id: assistantId, role: "assistant", text: r.answer, time: Date.now(), response: r }]);
       refreshThreads();
@@ -472,7 +480,7 @@ export default function CardioApp() {
                 {turns.map((t) => (
                   <Turn key={t.id} turn={t} onCite={cite} onRetry={t.error ? () => retry(t.id) : undefined} />
                 ))}
-                {pending && (
+                {pending && !pending.streaming && (
                   <article className="turn turn-assistant">
                     <header className="turn-meta">
                       <span className="turn-who">CardioLLM</span>

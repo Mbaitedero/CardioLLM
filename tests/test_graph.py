@@ -77,3 +77,55 @@ def test_missing_models_degrade_gracefully():
     r = bot.ask("t3", "Explain this", ecg_signal=np.zeros((1000, 12)))
     assert r["ecg_findings"]["error"] is True
     assert r["answer"]
+
+
+class StreamingDoseLLM:
+    """Writes an answer that contains a dose, in small pieces, like a real streaming model."""
+
+    answer = "AFib can be treated with blood thinners [1].\nSome people take aspirin 81 mg daily. Ask your doctor."
+
+    def __init__(self):
+        self.calls = []
+
+    def chat(self, messages):
+        self.calls.append(messages)
+        return self.answer
+
+    def stream(self, messages):
+        self.calls.append(messages)
+        for i in range(0, len(self.answer), 4):
+            yield self.answer[i:i + 4]
+
+
+def test_stream_sends_guarded_tokens_then_done():
+    services = Services(llm=StreamingDoseLLM(), ecg=FakeECG(), risk=FakeRisk(), retriever=FakeRetriever())
+    bot = CardioAssistant(services=services)
+    events = list(bot.ask_stream("s1", "How is AFib treated?"))
+    tokens = [e["text"] for e in events if e["type"] == "token"]
+    done = events[-1]
+    assert done["type"] == "done" and len(tokens) >= 2
+    assert "81 mg" not in "".join(tokens)  # the dose never reaches the screen
+    assert "".join(tokens) == done["answer"]
+    assert "[dose removed]" in done["answer"] and done["doses_removed"] == 1
+    assert done["sources"][0]["title"] == "Atrial fibrillation"
+    saved = bot.get_thread("s1")["messages"][-1]["text"]
+    assert "81 mg" not in saved  # a reopened conversation shows the guarded answer
+
+
+def test_non_streamed_answer_is_guarded_too():
+    services = Services(llm=StreamingDoseLLM(), retriever=FakeRetriever())
+    r = CardioAssistant(services=services).ask("s2", "How is AFib treated?")
+    assert "81 mg" not in r["answer"] and r["doses_removed"] == 1
+
+
+def test_stream_falls_back_when_the_llm_cannot_stream():
+    bot, _ = make_bot()  # FakeLLM has chat() only
+    events = list(bot.ask_stream("s3", "What is AFib?"))
+    assert events[-1]["type"] == "done"
+    assert "".join(e["text"] for e in events if e["type"] == "token") == events[-1]["answer"]
+
+
+def test_stream_emergency_has_no_llm_call():
+    bot, services = make_bot()
+    events = list(bot.ask_stream("s4", "I have severe chest pain right now"))
+    assert events[-1]["emergency"] is True and services.llm.calls == []

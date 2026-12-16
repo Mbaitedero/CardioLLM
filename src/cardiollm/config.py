@@ -50,6 +50,8 @@ class Settings:
     kb_dir: Path = field(default_factory=lambda: _path("KB_DIR", "data/knowledge_base"))
     rag_index_dir: Path = field(default_factory=lambda: _path("RAG_INDEX_DIR", "models/rag_index"))
     rag_top_k: int = field(default_factory=lambda: _int("RAG_TOP_K", 4))
+    # Passages kept from one document. 1 gives a shorter prompt, which matters for a local model on CPU.
+    rag_max_chunks_per_doc: int = field(default_factory=lambda: _int("RAG_MAX_CHUNKS_PER_DOC", 2))
     retriever_mode: str = field(default_factory=lambda: os.getenv("RETRIEVER_MODE", "dense"))  # dense | bm25 | hybrid
     hybrid_method: str = field(default_factory=lambda: os.getenv("HYBRID_METHOD", "rrf"))  # rrf | weighted
     hybrid_alpha: float = field(default_factory=lambda: _float("HYBRID_ALPHA", 0.5))  # weight of dense in "weighted"
@@ -92,6 +94,8 @@ class Settings:
 
     # Safety
     emergency_number: str = field(default_factory=lambda: os.getenv("EMERGENCY_NUMBER", "your local emergency number"))
+    # Remove medication amounts from answers (true) or only add a warning note (false).
+    safety_redact_doses: bool = field(default_factory=lambda: _bool("SAFETY_REDACT_DOSES", True))
 
     # API server
     api_host: str = field(default_factory=lambda: os.getenv("API_HOST", "127.0.0.1"))

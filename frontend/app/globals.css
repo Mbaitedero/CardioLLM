@@ -621,6 +621,25 @@ body.is-resizing {
   margin-bottom: 0;
 }
 
+/* While the answer is being written: a soft caret after the last word */
+.answer-streaming > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: var(--ink-soft);
+  opacity: 0.5;
+  animation: caret-blink 1s steps(2, start) infinite;
+}
+
+@keyframes caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
 .answer ul,
 .answer ol {
   padding-left: 1.25em;
@@ -1702,6 +1721,10 @@ body.is-resizing {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .answer-streaming > :last-child::after {
+    animation: none;
+  }
+
   .monitor-trace {
     animation: none;
     stroke-dasharray: none;

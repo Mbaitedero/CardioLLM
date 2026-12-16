@@ -14,6 +14,7 @@ Field lifecycle
     retrieved         knowledge base passages for the current turn
     emergency         set by the input safety check for the current turn
     emergency_categories, safety_notes   details for the current turn
+    doses_removed     medication amounts the output guard removed from the current answer
 """
 
 from __future__ import annotations
@@ -35,3 +36,4 @@ class CardioState(TypedDict, total=False):
     emergency: bool
     emergency_categories: list[str]
     safety_notes: list[str]
+    doses_removed: int

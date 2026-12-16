@@ -14,6 +14,7 @@ export interface TurnData {
   vitals?: Vitals | null;
   response?: ChatResponse;
   error?: string;
+  streaming?: boolean; // the answer is still being written
 }
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -33,6 +34,39 @@ const withCitations = (text: string) =>
         .map((n) => `[${n.trim()}](#source-${n.trim()})`)
         .join(""),
     );
+
+function AnswerMarkdown({ text, onCite }: { text: string; onCite: (n: number) => void }) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        table: ({ children }) => (
+          <div className="table-wrap">
+            <table>{children}</table>
+          </div>
+        ),
+        a: ({ href, children }) => {
+          const m = href?.match(/^#source-(\d+)$/);
+          if (m) {
+            const n = Number(m[1]);
+            return (
+              <button type="button" className="cite" onClick={() => onCite(n)} aria-label={`Show source ${n}`}>
+                {n}
+              </button>
+            );
+          }
+          return (
+            <a href={href} target="_blank" rel="noreferrer">
+              {children}
+            </a>
+          );
+        },
+      }}
+    >
+      {withCitations(text)}
+    </ReactMarkdown>
+  );
+}
 
 export default function Turn({
   turn,
@@ -85,6 +119,12 @@ export default function Turn({
           </div>
         )}
 
+        {!isUser && !r && !turn.error && turn.streaming && (
+          <div className="answer answer-streaming" aria-busy="true">
+            <AnswerMarkdown text={turn.text} onCite={onCite} />
+          </div>
+        )}
+
         {!isUser && r && r.emergency && (
           <div className="emergency" role="alert">
             <div className="emergency-title">
@@ -100,34 +140,7 @@ export default function Turn({
         {!isUser && r && !r.emergency && (
           <>
             <div className="answer">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  table: ({ children }) => (
-                    <div className="table-wrap">
-                      <table>{children}</table>
-                    </div>
-                  ),
-                  a: ({ href, children }) => {
-                    const m = href?.match(/^#source-(\d+)$/);
-                    if (m) {
-                      const n = Number(m[1]);
-                      return (
-                        <button type="button" className="cite" onClick={() => onCite(n)} aria-label={`Show source ${n}`}>
-                          {n}
-                        </button>
-                      );
-                    }
-                    return (
-                      <a href={href} target="_blank" rel="noreferrer">
-                        {children}
-                      </a>
-                    );
-                  },
-                }}
-              >
-                {withCitations(r.answer)}
-              </ReactMarkdown>
+              <AnswerMarkdown text={r.answer} onCite={onCite} />
             </div>
             {r.safety_notes.length > 0 && (
               <ul className="safety-notes">

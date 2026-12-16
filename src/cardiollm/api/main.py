@@ -7,6 +7,8 @@ Endpoints
     GET  /health      which components are loaded
     POST /chat        text message, optional vitals (JSON)
     POST /chat/ecg    text message + ECG file upload (multipart form)
+    POST /chat/stream      same as /chat, but the answer arrives piece by piece (NDJSON)
+    POST /chat/ecg/stream  same as /chat/ecg, streamed
     GET  /threads     saved conversations, newest first (for the sidebar)
     GET  /threads/{id}     one conversation: messages, findings, ECG strip
     DELETE /threads/{id}   delete one conversation
@@ -21,7 +23,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
@@ -71,14 +73,7 @@ async def chat(req: ChatRequest) -> dict:
     return await run_in_threadpool(_assistant().ask, req.thread_id, req.message, vitals)
 
 
-@app.post("/chat/ecg", response_model=ChatResponse)
-async def chat_ecg(
-    file: UploadFile = File(..., description=".npy or .csv, 12 leads, millivolts"),
-    message: str = Form("Please explain my ECG."),
-    thread_id: str | None = Form(None),
-    sampling_rate: int = Form(100, description="Samples per second of the uploaded file (PTB-XL: 100 or 500)"),
-    vitals: str | None = Form(None, description="Optional PatientVitals as a JSON string"),
-) -> dict:
+async def _read_ecg_form(file: UploadFile, vitals: str | None):
     data = await file.read()
     if len(data) > MAX_ECG_BYTES:
         raise HTTPException(413, "ECG file too large (max 5 MB).")
@@ -92,9 +87,57 @@ async def chat_ecg(
             vitals_dict = PatientVitals(**json.loads(vitals)).model_dump()
         except (ValueError, ValidationError) as exc:
             raise HTTPException(422, f"Invalid vitals: {exc}") from exc
+    return signal, vitals_dict
+
+
+@app.post("/chat/ecg", response_model=ChatResponse)
+async def chat_ecg(
+    file: UploadFile = File(..., description=".npy or .csv, 12 leads, millivolts"),
+    message: str = Form("Please explain my ECG."),
+    thread_id: str | None = Form(None),
+    sampling_rate: int = Form(100, description="Samples per second of the uploaded file (PTB-XL: 100 or 500)"),
+    vitals: str | None = Form(None, description="Optional PatientVitals as a JSON string"),
+) -> dict:
+    signal, vitals_dict = await _read_ecg_form(file, vitals)
     return await run_in_threadpool(
         _assistant().ask, thread_id, message, vitals_dict, signal, sampling_rate, file.filename or "ECG"
     )
+
+
+# Streaming: one JSON object per line (NDJSON). {"type": "token", "text": ...} events while the
+# answer is written, then {"type": "done", ...same fields as ChatResponse}. On a CPU the first
+# words appear long before the full answer is ready.
+
+
+def _ndjson(events) -> StreamingResponse:
+    def lines():
+        try:
+            for event in events:
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+        except Exception as exc:  # the HTTP status is already sent, so report the error in the stream
+            logging.getLogger(__name__).exception("Streaming failed")
+            yield json.dumps({"type": "error", "message": f"The answer could not be completed ({exc})."}) + "\n"
+
+    # A sync generator: Starlette runs it in a thread pool, so the server stays responsive.
+    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
+
+
+@app.post("/chat/stream")
+async def chat_stream(req: ChatRequest) -> StreamingResponse:
+    vitals = req.vitals.model_dump() if req.vitals else None
+    return _ndjson(_assistant().ask_stream(req.thread_id, req.message, vitals))
+
+
+@app.post("/chat/ecg/stream")
+async def chat_ecg_stream(
+    file: UploadFile = File(..., description=".npy or .csv, 12 leads, millivolts"),
+    message: str = Form("Please explain my ECG."),
+    thread_id: str | None = Form(None),
+    sampling_rate: int = Form(100, description="Samples per second of the uploaded file (PTB-XL: 100 or 500)"),
+    vitals: str | None = Form(None, description="Optional PatientVitals as a JSON string"),
+) -> StreamingResponse:
+    signal, vitals_dict = await _read_ecg_form(file, vitals)
+    return _ndjson(_assistant().ask_stream(thread_id, message, vitals_dict, signal, sampling_rate, file.filename or "ECG"))
 
 
 @app.get("/threads")

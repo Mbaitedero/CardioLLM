@@ -11,12 +11,17 @@
       |
     generate ........... LLM answers using findings, passages and chat history
       |
-    output_guard ....... add notes if the answer mentions doses or sounds definitive
+    output_guard ....... remove medication amounts, add notes (doses, definitive diagnosis)
       |
      END
 
 Each node is a plain function that receives the current state and returns only
 the fields it changes. See docs/ARCHITECTURE.md for the design reasoning.
+
+Streaming: when the graph is run with configurable "stream_tokens" set to True and
+stream_mode "custom" (CardioAssistant.ask_stream), the generate node sends the answer
+piece by piece. Every piece goes through StreamGuard first, so the text shown while
+streaming is exactly the text the output guard keeps at the end.
 """
 
 from __future__ import annotations
@@ -25,19 +30,26 @@ import logging
 
 import numpy as np
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
 from ..config import settings
 from ..ecg.labels import ECG_LABEL_DESCRIPTIONS
 from ..ecg.preprocessing import to_model_input
 from ..llm import LLMError, build_system_message
-from ..safety import check_output, detect_emergency, emergency_message
+from ..safety import StreamGuard, detect_emergency, emergency_message, guard_output
 from .services import Services
 from .state import CardioState
 from .threads import now_iso
 
 log = logging.getLogger(__name__)
+
+LLM_UNAVAILABLE = (
+    "Sorry, I could not reach the language model right now. "
+    "Your findings are still shown below; please try again in a moment."
+)
 
 
 def _last_user_text(state: CardioState) -> str:
@@ -57,7 +69,7 @@ def build_graph(services: Services, checkpointer=None):
 
     def input_guard(state: CardioState) -> dict:
         result = detect_emergency(_last_user_text(state))
-        return {"emergency": result.emergency, "emergency_categories": result.categories, "safety_notes": []}
+        return {"emergency": result.emergency, "emergency_categories": result.categories, "safety_notes": [], "doses_removed": 0}
 
     def emergency(state: CardioState) -> dict:
         msg = AIMessage(
@@ -108,34 +120,62 @@ def build_graph(services: Services, checkpointer=None):
             query += " " + ECG_LABEL_DESCRIPTIONS.get(label, label).split(":")[0]
         return {"retrieved": services.retriever.search(query)}
 
-    def generate(state: CardioState) -> dict:
+    def generate(state: CardioState, config: RunnableConfig) -> dict:
         system = build_system_message(state.get("ecg_findings"), state.get("risk_findings"), state.get("retrieved", []))
         history = _to_chat_dicts(state.get("messages", [])[-settings.history_messages:])
+        messages = [{"role": "system", "content": system}] + history
+        if (config.get("configurable") or {}).get("stream_tokens"):
+            return {"messages": [AIMessage(_generate_streaming(messages))]}
         try:
-            answer = services.llm.chat([{"role": "system", "content": system}] + history)
+            answer = services.llm.chat(messages)
         except LLMError as exc:
             log.error("%s", exc)
-            answer = (
-                "Sorry, I could not reach the language model right now. "
-                "Your findings are still shown below; please try again in a moment."
-            )
+            answer = LLM_UNAVAILABLE
         return {"messages": [AIMessage(answer)]}
+
+    def _generate_streaming(messages: list[dict]) -> str:
+        """Send the answer to the client while it is written; return the full raw answer."""
+        write = get_stream_writer()
+        guard = StreamGuard(redact=settings.safety_redact_doses)
+        parts: list[str] = []
+        try:
+            if not hasattr(services.llm, "stream"):  # e.g. a test double: one piece
+                pieces = [services.llm.chat(messages)]
+            else:
+                pieces = services.llm.stream(messages)
+            for piece in pieces:
+                parts.append(piece)
+                safe = guard.feed(piece)
+                if safe:
+                    write({"type": "token", "text": safe})
+        except LLMError as exc:
+            log.error("%s", exc)
+            if not parts:
+                write({"type": "token", "text": LLM_UNAVAILABLE})
+                return LLM_UNAVAILABLE
+            parts.append("\n\n(The answer was interrupted. Please try again.)")
+            guard.feed(parts[-1])
+        rest = guard.flush()
+        if rest:
+            write({"type": "token", "text": rest})
+        return "".join(parts)
 
     def output_guard(state: CardioState) -> dict:
         last = state["messages"][-1]
-        notes = check_output(str(last.content))
+        answer, notes, removed = guard_output(str(last.content), redact=settings.safety_redact_doses)
         sources = [
             {"n": i, "title": p["title"], "source": p["source"], "url": p.get("url", ""), "score": p.get("score")}
             for i, p in enumerate(state.get("retrieved", []), 1)
         ]
         # Same id: add_messages replaces the answer with a copy that carries its sources and notes,
         # so a reopened conversation shows them under the right answer.
+        # The saved answer is the guarded one: a reopened conversation never shows a removed dose.
         annotated = AIMessage(
-            last.content,
+            answer,
             id=last.id,
             additional_kwargs={"emergency": False, "sources": sources, "safety_notes": notes, "time": now_iso()},
         )
-        return {"safety_notes": notes, "messages": [annotated]}
+        return {"safety_notes": notes, "doses_removed": removed, "messages": [annotated]}
 
     g = StateGraph(CardioState)
     g.add_node("input_guard", input_guard)

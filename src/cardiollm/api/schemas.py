@@ -45,4 +45,5 @@ class ChatResponse(BaseModel):
     risk_findings: Optional[dict] = None
     sources: list[Source] = []
     safety_notes: list[str] = []
+    doses_removed: int = 0
     disclaimer: str

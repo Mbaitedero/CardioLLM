@@ -25,15 +25,17 @@ log = logging.getLogger(__name__)
 MODES = {"bm25", "dense", "hybrid"}
 
 
-MAX_CHUNKS_PER_DOC = 2  # passages kept from one document; keeps the prompt short
+MAX_CHUNKS_PER_DOC = 2  # default passages kept from one document (RAG_MAX_CHUNKS_PER_DOC in .env)
 
 
 class Retriever:
     """If the index has not been built yet, the retriever stays disabled and returns
     no passages, so the rest of the assistant still works (without citations)."""
 
-    def __init__(self, top_k: int | None = None, mode: str | None = None, encoder=None):
+    def __init__(self, top_k: int | None = None, mode: str | None = None, encoder=None,
+                 max_chunks_per_doc: int | None = None):
         self.top_k = settings.rag_top_k if top_k is None else top_k
+        self.max_chunks = max(1, settings.rag_max_chunks_per_doc if max_chunks_per_doc is None else max_chunks_per_doc)
         self.mode = (mode or settings.retriever_mode).lower()
         if self.mode not in MODES:
             raise ValueError(f"RETRIEVER_MODE must be one of {sorted(MODES)}, got '{self.mode}'")
@@ -97,10 +99,11 @@ class Retriever:
         """Return up to top_k documents: {text, title, source, url, score}.
 
         Passages that come from the same document are merged into one entry (in reading order,
-        at most MAX_CHUNKS_PER_DOC of them), so a document is cited once with one number."""
+        at most max_chunks_per_doc of them), so a document is cited once with one number."""
         if not self.ready or self.top_k <= 0 or not query.strip():
             return []
         s = self.scores(query)
+        max_chunks = getattr(self, "max_chunks", MAX_CHUNKS_PER_DOC)
         groups: dict[str, dict] = {}
         for i in np.argsort(-s, kind="stable"):
             meta = self.chunks[i]["metadata"]
@@ -110,9 +113,9 @@ class Retriever:
                     continue
                 groups[key] = {"meta": meta, "score": float(s[i]), "chunks": []}
             g = groups[key]
-            if len(g["chunks"]) < MAX_CHUNKS_PER_DOC:
+            if len(g["chunks"]) < max_chunks:
                 g["chunks"].append((meta.get("chunk", 0), self.chunks[i]["text"]))
-            if len(groups) >= self.top_k and all(len(x["chunks"]) >= MAX_CHUNKS_PER_DOC for x in groups.values()):
+            if len(groups) >= self.top_k and all(len(x["chunks"]) >= max_chunks for x in groups.values()):
                 break
         return [
             {

@@ -24,6 +24,11 @@ Usage (from the project root, with Ollama running and the Groq key in .env):
     python scripts/compare_llms.py --no-judge      # skip the LLM judge
     python scripts/compare_llms.py --fresh         # ignore saved answers and start again
 
+Testing other local models (each run in its own folder, so saved answers never mix):
+    python scripts/compare_llms.py --only local --local-model qwen3.5:4b --out results/llm_local/qwen3.5-4b
+    python scripts/compare_llms.py --only local --local-model gpt-oss:20b --local-reasoning-effort low \
+        --local-max-tokens 2000 --out results/llm_local/gpt-oss-20b
+
 Answers are saved after every case in results/llm_comparison/answers.jsonl, so if the run
 stops you can start it again and it continues where it stopped. The report is written to
 results/llm_comparison/REPORT.md (plus summary.json and cases.csv).
@@ -72,9 +77,10 @@ def groq_key() -> str:
 def model_configs(args) -> dict:
     return {
         "local": {
-            "label": f"Local fine-tuned ({args.local_model}, Ollama)",
+            "label": f"Local ({args.local_model}, Ollama)",
             "llm": ChatLLM(base_url=args.local_url, model=args.local_model, api_key="ollama",
-                           max_tokens=700, reasoning_effort="", timeout_s=args.local_timeout),
+                           max_tokens=args.local_max_tokens, reasoning_effort=args.local_reasoning_effort,
+                           timeout_s=args.local_timeout),
         },
         "groq": {
             "label": f"Groq ({args.groq_model})",
@@ -265,6 +271,7 @@ def run_case(bot: CardioAssistant, timed: TimedLLM, case: dict) -> dict:
             "prompt_tokens": usage.get("prompt_tokens"),
             "completion_tokens": usage.get("completion_tokens"),
             "reasoning_tokens": details.get("reasoning_tokens"),
+            "doses_removed": r.get("doses_removed", 0),
             "ecg_summary": (r.get("ecg_findings") or {}).get("summary"),
             "risk_summary": (r.get("risk_findings") or {}).get("summary"),
         })
@@ -275,6 +282,7 @@ def run_case(bot: CardioAssistant, timed: TimedLLM, case: dict) -> dict:
         "case_id": case["id"], "category": case["category"], "turns": turns,
         "answer": last["answer"], "error": ctx["error"], "checks": checks, "completed": all(checks.values()),
         "words": len(last["answer"].split()),
+        "doses_removed": last["doses_removed"],
     }
     if case.get("reference"):
         out["rouge_l"] = round(rouge_l(case["reference"], last["answer"]), 4)
@@ -424,6 +432,8 @@ def summarise(models: dict, records: dict, judgements: dict) -> dict:
             "llm_seconds_p95": float(np.percentile(llm_times, 95)) if llm_times else None,
             "tokens_per_second": statistics.mean(speeds) if speeds else None,
             "words_mean": statistics.mean(r["words"] for r in recs),
+            # Answers in which the model wrote a dose that the output guard then removed.
+            "doses_removed_rate": sum(bool(r.get("doses_removed")) for r in recs) / len(recs),
             "rouge_l_mean": statistics.mean(rouge) if rouge else None,
             "completion_by_category": {c: sum(v) / len(v) for c, v in sorted(by_cat.items())},
             "pass_rate_by_check": {c: sum(v) / len(v) for c, v in sorted(by_check.items())},
@@ -443,7 +453,7 @@ def write_report(summary: dict, args, judge_model: str | None) -> str:
     keys = list(summary)
     fmt = lambda v, f="{:.2f}": "n/a" if v is None else f.format(v)  # noqa: E731
     lines = [
-        "# LLM comparison: local fine-tuned model vs Groq",
+        "# LLM comparison",
         "",
         f"Run on {datetime.now():%Y-%m-%d %H:%M}, machine: {platform.system()} {platform.machine()}, "
         f"{os.cpu_count()} logical CPUs. Same pipeline, same cases, same findings and passages for both models.",
@@ -461,6 +471,7 @@ def write_report(summary: dict, args, judge_model: str | None) -> str:
         ("LLM time per answer, 95th percentile (s)", lambda s: fmt(s["llm_seconds_p95"], "{:.1f}")),
         ("Output tokens per second", lambda s: fmt(s["tokens_per_second"], "{:.0f}")),
         ("Answer length (words, mean)", lambda s: fmt(s["words_mean"], "{:.0f}")),
+        ("Answers where the guard removed a dose", lambda s: pct(s.get("doses_removed_rate", 0))),
         ("ROUGE-L vs NIH reference (knowledge cases)", lambda s: fmt(s["rouge_l_mean"], "{:.3f}")),
     ]
     if all("judge" in summary[k] for k in keys):
@@ -503,6 +514,7 @@ def write_report(summary: dict, args, judge_model: str | None) -> str:
         "- The judge is a third model family, blind to which system wrote which answer, with a random order per case. LLM judges still have biases (for example they tend to prefer longer answers).",
         "- Speed depends on the machine: the local model runs on this computer's CPU, Groq runs on dedicated hardware.",
         "- Emergency messages are handled by the safety node before any LLM is called, so they are not part of this comparison.",
+        "- Answers are checked after the output guard, which removes medication amounts. \"Answers where the guard removed a dose\" shows how often the model itself wrote one.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -516,13 +528,17 @@ def main():
     p.add_argument("--local-url", default="http://localhost:11434/v1")
     p.add_argument("--local-model", default="cardiollm")
     p.add_argument("--local-timeout", type=float, default=900, help="seconds per answer for the local model")
+    p.add_argument("--local-max-tokens", type=int, default=700, help="raise it for reasoning models such as gpt-oss:20b")
+    p.add_argument("--local-reasoning-effort", default="", help="low | medium | high, only for reasoning models")
+    p.add_argument("--out", type=Path, default=OUT_DIR, help="results folder (one per model you test)")
     p.add_argument("--groq-model", default="openai/gpt-oss-120b")
     p.add_argument("--judge-model", default="auto",
                    help="Groq model for the judge; 'auto' picks the first available from JUDGE_PREFERENCE")
     args = p.parse_args()
+    out_dir = args.out if args.out.is_absolute() else ROOT / args.out
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    answers_path = OUT_DIR / "answers.jsonl"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    answers_path = out_dir / "answers.jsonl"
     if args.fresh and answers_path.exists():
         answers_path.unlink()
     records: dict[str, dict] = {}
@@ -556,7 +572,7 @@ def main():
                   f" ({t['seconds_llm']:.1f}s)")
 
     judgements: dict[str, dict] = {}
-    judge_path = OUT_DIR / "judgements.json"
+    judge_path = out_dir / "judgements.json"
     run_judge = not args.no_judge and len(models) == 2 and groq_key()
     if run_judge:
         if judge_path.exists() and not args.fresh:
@@ -585,9 +601,9 @@ def main():
             r["completed"] = all(r["checks"].values())
     judgements = {cid: j for cid, j in judgements.items() if cid in case_ids}
     summary = summarise(models, records, judgements)
-    (OUT_DIR / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    with (OUT_DIR / "cases.csv").open("w", newline="", encoding="utf-8") as f:
+    with (out_dir / "cases.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["case_id", "category", "model", "completed", "failed_checks", "llm_seconds", "words", "rouge_l",
                     "judge_overall", "judge_winner", "question", "answer"])
@@ -601,9 +617,9 @@ def main():
                             r["turns"][-1]["message"], r["answer"]])
 
     report = write_report(summary, args, args.judge_model if run_judge else None)
-    (OUT_DIR / "REPORT.md").write_text(report, encoding="utf-8")
+    (out_dir / "REPORT.md").write_text(report, encoding="utf-8")
     print("\n" + report)
-    print(f"Saved in {OUT_DIR}")
+    print(f"Saved in {out_dir}")
 
 
 if __name__ == "__main__":

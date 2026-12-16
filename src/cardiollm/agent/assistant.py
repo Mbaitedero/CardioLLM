@@ -7,6 +7,8 @@ Usage (also how the API uses it):
     r = bot.ask("demo", "What does this ECG show?", ecg_signal=signal, sampling_rate=100, ecg_name="a.npy")
     print(r["answer"])
     r = bot.ask("demo", "Is that dangerous?")      # same thread_id, so it remembers the ECG
+    for event in bot.ask_stream("demo", "What should I ask my doctor?"):   # answer piece by piece
+        print(event)            # {"type": "token", "text": ...} ... then {"type": "done", ...same fields as ask()}
     bot.list_threads(); bot.get_thread("demo"); bot.delete_thread("demo")
 
 Conversations are stored in one SQLite file: LangGraph's checkpoints (the full state of
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -66,6 +69,36 @@ class CardioAssistant:
         ecg_name: str = "ECG",
     ) -> dict:
         thread_id = thread_id or uuid.uuid4().hex
+        turn = self._turn(message, vitals, ecg_signal, sampling_rate, ecg_name)
+        state = self.graph.invoke(turn, config=self._config(thread_id))
+        return self._finish(thread_id, message, state, ecg_signal is not None, ecg_name)
+
+    def ask_stream(
+        self,
+        thread_id: str | None,
+        message: str,
+        vitals: dict | None = None,
+        ecg_signal: np.ndarray | None = None,
+        sampling_rate: int = 100,
+        ecg_name: str = "ECG",
+    ) -> Iterator[dict]:
+        """Like ask(), but yields {"type": "token", "text": ...} while the answer is written,
+        then one {"type": "done", ...} event with the same fields as ask() returns.
+        The tokens have already been through the dose guard (see graph.py)."""
+        thread_id = thread_id or uuid.uuid4().hex
+        turn = self._turn(message, vitals, ecg_signal, sampling_rate, ecg_name)
+        config = self._config(thread_id)
+        config["configurable"]["stream_tokens"] = True
+        state: dict = {}
+        for mode, chunk in self.graph.stream(turn, config=config, stream_mode=["custom", "values"]):
+            if mode == "custom":
+                yield chunk
+            else:
+                state = chunk
+        yield {"type": "done", **self._finish(thread_id, message, state, ecg_signal is not None, ecg_name)}
+
+    @staticmethod
+    def _turn(message, vitals, ecg_signal, sampling_rate, ecg_name) -> dict:
         meta = {"time": now_iso()}
         if ecg_signal is not None:
             meta["ecg_name"] = ecg_name
@@ -80,9 +113,11 @@ class CardioAssistant:
                 "sampling_rate": sampling_rate,
                 "name": ecg_name,
             }
-        state = self.graph.invoke(turn, config=self._config(thread_id))
+        return turn
+
+    def _finish(self, thread_id: str, message: str, state: dict, has_ecg: bool, ecg_name: str) -> dict:
         # The title is set on the first message; an ECG chat is named after its file so chats stay distinguishable.
-        self.threads.touch(thread_id, f"{ecg_name}: {message}" if ecg_signal is not None else message)
+        self.threads.touch(thread_id, f"{ecg_name}: {message}" if has_ecg else message)
         return {
             "thread_id": thread_id,
             "answer": str(state["messages"][-1].content),
@@ -91,6 +126,7 @@ class CardioAssistant:
             "risk_findings": state.get("risk_findings"),
             "sources": state["messages"][-1].additional_kwargs.get("sources", []),
             "safety_notes": state.get("safety_notes", []),
+            "doses_removed": int(state.get("doses_removed") or 0),
             "disclaimer": DISCLAIMER,
         }
 

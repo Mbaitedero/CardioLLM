@@ -68,6 +68,21 @@ Message plus an ECG file. Content type `multipart/form-data`.
 
 Errors: `422` if the file cannot be read as a 12-lead ECG or the vitals are invalid, `413` if the file is too large.
 
+## `POST /chat/stream` and `POST /chat/ecg/stream`
+
+Same requests as `/chat` and `/chat/ecg`, but the answer arrives while the model writes it. The web interface uses these, so the first words appear after a few seconds even with a local model on a CPU. The response (`application/x-ndjson`) has one JSON object per line:
+
+```
+{"type": "token", "text": "Atrial fibrillation is an irregular heartbeat [1].\n\n"}
+{"type": "token", "text": "Some people take aspirin [dose removed] daily, ..."}
+{"type": "done", "thread_id": "3f2c9e...", "answer": "...", "emergency": false, ...}
+```
+
+- `token` events carry finished sentences that have already been through the dose guard (see SAFETY.md), so they are safe to display at once. Joined together they equal the final `answer`.
+- The last event is `done`, with exactly the same fields as the normal response below.
+- If something fails after the stream has started, the last event is `{"type": "error", "message": "..."}` instead.
+- An emergency message has no `token` events: `done` arrives at once.
+
 ## `GET /threads`
 
 Saved conversations, most recently updated first. The title is the first message (prefixed with the ECG file name when one was attached).
@@ -103,7 +118,7 @@ The demo ECGs exported by notebook 01 (`models/ecg/samples/`), so the interface 
 
 `GET /samples/AFIB_ecg7221.npy` returns the file itself. Only names from the listing are served.
 
-## Response (both chat endpoints)
+## Response (all chat endpoints)
 
 ```json
 {
@@ -120,6 +135,7 @@ The demo ECGs exported by notebook 01 (`models/ecg/samples/`), so the interface 
     {"n": 1, "title": "Atrial Fibrillation", "source": "MedlinePlus, U.S. National Library of Medicine", "url": "https://medlineplus.gov/atrialfibrillation.html", "score": 0.82}
   ],
   "safety_notes": [],
+  "doses_removed": 0,
   "disclaimer": "CardioLLM is an educational project, not a medical device. ..."
 }
 ```
@@ -127,7 +143,8 @@ The demo ECGs exported by notebook 01 (`models/ecg/samples/`), so the interface 
 - `answer`: the assistant's reply. `[n]` refers to `sources[n-1]`.
 - `emergency`: `true` when the safety layer detected an emergency; the answer is then the fixed emergency message.
 - `ecg_findings`, `risk_findings`: latest results in this conversation (`null` if none yet). If a model is not available they contain `"error": true` and an explanatory `summary`.
-- `safety_notes`: warnings to display prominently (doses mentioned, definitive diagnosis).
+- `safety_notes`: warnings to display prominently (medication amounts removed, definitive diagnosis).
+- `doses_removed`: how many medication amounts the output guard removed from this answer (shown as "[dose removed]").
 - `disclaimer`: show it permanently in the UI.
 
 ## Python examples

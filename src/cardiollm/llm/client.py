@@ -8,8 +8,10 @@ OpenAI compatible API by changing LLM_BASE_URL, LLM_MODEL and LLM_API_KEY in .en
 
 from __future__ import annotations
 
+import json
 import logging
 import time
+from collections.abc import Iterator
 
 import httpx
 
@@ -49,8 +51,7 @@ class ChatLLM:
         self.timeout_s = timeout_s or settings.llm_timeout_s
         self.last_usage: dict = {}  # token counts of the last call, used by scripts/compare_llms.py
 
-    def chat(self, messages: list[dict]) -> str:
-        """messages: [{"role": "system"|"user"|"assistant", "content": str}, ...]"""
+    def _payload(self, messages: list[dict], stream: bool = False) -> dict:
         payload = {
             "model": self.model,
             "messages": messages,
@@ -59,6 +60,14 @@ class ChatLLM:
         }
         if self.reasoning_effort:  # reasoning models (Groq gpt-oss): keep the thinking short
             payload["reasoning_effort"] = self.reasoning_effort
+        if stream:
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
+        return payload
+
+    def chat(self, messages: list[dict]) -> str:
+        """messages: [{"role": "system"|"user"|"assistant", "content": str}, ...]"""
+        payload = self._payload(messages)
         for attempt in range(MAX_RETRIES + 1):
             try:
                 r = httpx.post(
@@ -90,6 +99,60 @@ class ChatLLM:
                 raise LLMError("The model returned an empty answer (for reasoning models, raise LLM_MAX_TOKENS).")
             return content
         raise LLMError("unreachable")
+
+    def stream(self, messages: list[dict]) -> Iterator[str]:
+        """Same as chat(), but yields the answer piece by piece as the model writes it.
+
+        On a CPU the first words arrive long before the full answer, so the user can start
+        reading at once. Retries happen only before the first piece; after that an error
+        is raised as LLMError, because part of the answer was already shown."""
+        payload = self._payload(messages, stream=True)
+        self.last_usage = {}
+        for attempt in range(MAX_RETRIES + 1):
+            got_text = False
+            try:
+                with httpx.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    json=payload,
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    timeout=self.timeout_s,
+                ) as r:
+                    if r.status_code in RETRY_STATUSES and attempt < MAX_RETRIES:
+                        wait = _retry_after(r, default=2.0 * (attempt + 1))
+                        log.warning("LLM returned %s, retrying in %.1fs (attempt %d/%d)", r.status_code, wait, attempt + 1, MAX_RETRIES)
+                        time.sleep(wait)
+                        continue
+                    if r.status_code >= 400:
+                        r.read()
+                        raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: HTTP {r.status_code} {r.text[:300]}")
+                    for line in r.iter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            event = json.loads(data)
+                        except ValueError:
+                            continue
+                        if event.get("usage"):
+                            self.last_usage = event["usage"]
+                        for choice in event.get("choices") or []:
+                            piece = (choice.get("delta") or {}).get("content") or ""
+                            if piece:
+                                got_text = True
+                                yield piece
+            except httpx.TransportError as exc:
+                if not got_text and attempt < MAX_RETRIES:
+                    log.warning("LLM network error (%s), retrying", exc)
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: {exc}") from exc
+            if not got_text:
+                raise LLMError("The model returned an empty answer (for reasoning models, raise LLM_MAX_TOKENS).")
+            return
+        raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed after {MAX_RETRIES} retries.")
 
 
 def _retry_after(r: httpx.Response, default: float) -> float:
