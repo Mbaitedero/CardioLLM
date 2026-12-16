@@ -110,3 +110,20 @@ def test_stream_errors_become_llm_errors(monkeypatch):
     monkeypatch.setattr(httpx, "stream", lambda *a, **kw: _FakeStream(["data: [DONE]"]))
     with pytest.raises(LLMError):  # nothing written: same as an empty answer
         list(ChatLLM(base_url="http://x/v1").stream([]))
+
+
+def test_llm_error_keeps_the_http_status(monkeypatch):
+    import httpx
+
+    from cardiollm.llm import ChatLLM, LLMError
+    from cardiollm.llm import client as client_module
+
+    def fake_post(url, **kw):
+        return httpx.Response(401, json={"error": "invalid key"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(client_module.httpx, "post", fake_post)
+    try:
+        ChatLLM(base_url="http://x/v1", model="m", api_key="k").chat([{"role": "user", "content": "hi"}])
+        raise AssertionError("expected LLMError")
+    except LLMError as exc:
+        assert exc.status == 401

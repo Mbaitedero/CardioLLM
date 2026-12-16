@@ -5,6 +5,11 @@ Interactive docs (try every endpoint in the browser): http://127.0.0.1:8000/docs
 
 Endpoints
     GET  /health      which components are loaded
+    GET  /llm/providers    models the interface can switch between (local, groq) and which are available
+    GET  /llm/groq/models  chat models Groq offers, for the Groq settings panel
+
+Groq key and model from the interface: header X-Groq-Key and field groq_model, used for that
+message only. The key is never stored, logged or sent back; .env stays the default.
     POST /chat        text message, optional vitals (JSON)
     POST /chat/ecg    text message + ECG file upload (multipart form)
     POST /chat/stream      same as /chat, but the answer arrives piece by piece (NDJSON)
@@ -22,13 +27,14 @@ import json
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+import httpx
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
-from ..agent import CardioAssistant
+from ..agent import CardioAssistant, ProviderUnavailable
 from ..config import settings
 from ..ecg import ECGFormatError, load_ecg_bytes
 from .schemas import ChatRequest, ChatResponse, PatientVitals
@@ -67,10 +73,55 @@ def health() -> dict:
     return {"status": "ok", "components": _assistant().services.status()}
 
 
+@app.get("/llm/providers")
+def llm_providers() -> list[dict]:
+    """For the model switch in the interface. Never includes a key or URL."""
+    return _assistant().providers()
+
+
+# Not chat models: speech, text to speech and safety classifiers.
+_NOT_CHAT = ("whisper", "tts", "playai", "orpheus", "guard", "distil")
+
+
+@app.get("/llm/groq/models")
+def groq_models(x_groq_key: str | None = Header(None)) -> dict:
+    """Chat models Groq offers to this key (the typed one, else GROQ_API_KEY)."""
+    key = (x_groq_key or "").strip() or settings.groq_api_key
+    if not key:
+        raise HTTPException(400, "No Groq key: set GROQ_API_KEY in .env or enter one in Groq settings.")
+    try:
+        r = httpx.get(f"{settings.groq_base_url.rstrip('/')}/models", headers={"Authorization": f"Bearer {key}"}, timeout=20)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Could not reach Groq to list its models.") from exc
+    if r.status_code in (401, 403):
+        raise HTTPException(401, "Groq rejected this API key.")
+    if r.status_code >= 400:
+        raise HTTPException(502, f"Groq answered with status {r.status_code}.")
+    models = [
+        {"id": m["id"], "context_window": m.get("context_window")}
+        for m in r.json().get("data", [])
+        if m.get("active", True) and not any(w in m["id"].lower() for w in _NOT_CHAT)
+    ]
+    return {"default": settings.groq_model, "models": sorted(models, key=lambda m: m["id"])}
+
+
+def _check_provider(provider: str, groq_key: str | None = None, groq_model: str | None = None) -> str:
+    """Refuse an unknown or unconfigured provider with 400, before anything is saved or streamed."""
+    try:
+        _assistant().services.llm_for(provider, groq_key, groq_model)
+    except ProviderUnavailable as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return provider
+
+
 @app.post("/chat", response_model=ChatResponse)
-async def chat(req: ChatRequest) -> dict:
+async def chat(req: ChatRequest, x_groq_key: str | None = Header(None)) -> dict:
     vitals = req.vitals.model_dump() if req.vitals else None
-    return await run_in_threadpool(_assistant().ask, req.thread_id, req.message, vitals)
+    provider = _check_provider(req.provider, x_groq_key, req.groq_model)
+    return await run_in_threadpool(
+        _assistant().ask, req.thread_id, req.message, vitals,
+        provider=provider, groq_key=x_groq_key, groq_model=req.groq_model,
+    )
 
 
 async def _read_ecg_form(file: UploadFile, vitals: str | None):
@@ -97,10 +148,15 @@ async def chat_ecg(
     thread_id: str | None = Form(None),
     sampling_rate: int = Form(100, description="Samples per second of the uploaded file (PTB-XL: 100 or 500)"),
     vitals: str | None = Form(None, description="Optional PatientVitals as a JSON string"),
+    provider: str = Form("local", description="Model for this message: local (default) or groq"),
+    groq_model: str | None = Form(None, description="Groq model for this message instead of GROQ_MODEL"),
+    x_groq_key: str | None = Header(None),
 ) -> dict:
+    _check_provider(provider, x_groq_key, groq_model)
     signal, vitals_dict = await _read_ecg_form(file, vitals)
     return await run_in_threadpool(
-        _assistant().ask, thread_id, message, vitals_dict, signal, sampling_rate, file.filename or "ECG"
+        _assistant().ask, thread_id, message, vitals_dict, signal, sampling_rate, file.filename or "ECG",
+        provider, x_groq_key, groq_model,
     )
 
 
@@ -123,9 +179,14 @@ def _ndjson(events) -> StreamingResponse:
 
 
 @app.post("/chat/stream")
-async def chat_stream(req: ChatRequest) -> StreamingResponse:
+async def chat_stream(req: ChatRequest, x_groq_key: str | None = Header(None)) -> StreamingResponse:
     vitals = req.vitals.model_dump() if req.vitals else None
-    return _ndjson(_assistant().ask_stream(req.thread_id, req.message, vitals))
+    provider = _check_provider(req.provider, x_groq_key, req.groq_model)
+    return _ndjson(
+        _assistant().ask_stream(
+            req.thread_id, req.message, vitals, provider=provider, groq_key=x_groq_key, groq_model=req.groq_model
+        )
+    )
 
 
 @app.post("/chat/ecg/stream")
@@ -135,9 +196,18 @@ async def chat_ecg_stream(
     thread_id: str | None = Form(None),
     sampling_rate: int = Form(100, description="Samples per second of the uploaded file (PTB-XL: 100 or 500)"),
     vitals: str | None = Form(None, description="Optional PatientVitals as a JSON string"),
+    provider: str = Form("local", description="Model for this message: local (default) or groq"),
+    groq_model: str | None = Form(None, description="Groq model for this message instead of GROQ_MODEL"),
+    x_groq_key: str | None = Header(None),
 ) -> StreamingResponse:
+    _check_provider(provider, x_groq_key, groq_model)
     signal, vitals_dict = await _read_ecg_form(file, vitals)
-    return _ndjson(_assistant().ask_stream(thread_id, message, vitals_dict, signal, sampling_rate, file.filename or "ECG"))
+    return _ndjson(
+        _assistant().ask_stream(
+            thread_id, message, vitals_dict, signal, sampling_rate, file.filename or "ECG",
+            provider, x_groq_key, groq_model,
+        )
+    )
 
 
 @app.get("/threads")

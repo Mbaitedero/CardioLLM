@@ -27,7 +27,14 @@ MAX_WAIT_S = 20.0
 
 
 class LLMError(RuntimeError):
-    """The LLM endpoint could not be reached or returned an error."""
+    """The LLM endpoint could not be reached or returned an error.
+
+    status: the HTTP status when the endpoint answered with an error (429 = rate limit,
+    401 = key rejected), so the app can tell the user what to change."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class ChatLLM:
@@ -94,7 +101,8 @@ class ChatLLM:
                 self.last_usage = data.get("usage") or {}
             except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
                 detail = r.text[:300] if r.status_code >= 400 else ""
-                raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: {exc} {detail}") from exc
+                status = r.status_code if r.status_code >= 400 else None
+                raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: {exc} {detail}", status=status) from exc
             if not content:
                 raise LLMError("The model returned an empty answer (for reasoning models, raise LLM_MAX_TOKENS).")
             return content
@@ -125,7 +133,10 @@ class ChatLLM:
                         continue
                     if r.status_code >= 400:
                         r.read()
-                        raise LLMError(f"LLM call to {self.base_url} ({self.model}) failed: HTTP {r.status_code} {r.text[:300]}")
+                        raise LLMError(
+                            f"LLM call to {self.base_url} ({self.model}) failed: HTTP {r.status_code} {r.text[:300]}",
+                            status=r.status_code,
+                        )
                     for line in r.iter_lines():
                         if not line.startswith("data:"):
                             continue

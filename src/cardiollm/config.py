@@ -89,6 +89,16 @@ class Settings:
     llm_reasoning_effort: str = field(default_factory=lambda: os.getenv("LLM_REASONING_EFFORT", ""))
     history_messages: int = field(default_factory=lambda: _int("HISTORY_MESSAGES", 10))
 
+    # Optional hosted model (Groq) that the user can switch on from the interface, per message.
+    # Without GROQ_API_KEY the switch is shown but disabled. The key never leaves the server.
+    groq_base_url: str = field(default_factory=lambda: os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"))
+    groq_model: str = field(default_factory=lambda: os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"))
+    groq_api_key: str = field(default_factory=lambda: os.getenv("GROQ_API_KEY", ""))
+    # gpt-oss counts its short reasoning in these tokens, so it needs more room than the local model.
+    groq_max_tokens: int = field(default_factory=lambda: _int("GROQ_MAX_TOKENS", 2000))
+    groq_reasoning_effort: str = field(default_factory=lambda: os.getenv("GROQ_REASONING_EFFORT", "low"))
+    groq_timeout_s: float = field(default_factory=lambda: _float("GROQ_TIMEOUT_S", 120))
+
     # Conversation history (LangGraph checkpoints + list of conversations), on this machine only
     chat_db_path: Path = field(default_factory=lambda: _path("CHAT_DB_PATH", "data/conversations.sqlite"))
 

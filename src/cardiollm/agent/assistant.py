@@ -7,6 +7,7 @@ Usage (also how the API uses it):
     r = bot.ask("demo", "What does this ECG show?", ecg_signal=signal, sampling_rate=100, ecg_name="a.npy")
     print(r["answer"])
     r = bot.ask("demo", "Is that dangerous?")      # same thread_id, so it remembers the ECG
+    r = bot.ask("demo", "Explain more", provider="groq")   # this message answered by Groq (GROQ_API_KEY set)
     for event in bot.ask_stream("demo", "What should I ask my doctor?"):   # answer piece by piece
         print(event)            # {"type": "token", "text": ...} ... then {"type": "done", ...same fields as ask()}
     bot.list_threads(); bot.get_thread("demo"); bot.delete_thread("demo")
@@ -56,8 +57,27 @@ class CardioAssistant:
         self.graph = build_graph(self.services, self.checkpointer)
 
     @staticmethod
-    def _config(thread_id: str) -> dict:
-        return {"configurable": {"thread_id": thread_id}}
+    def _config(thread_id: str, provider: str = "local") -> dict:
+        return {"configurable": {"thread_id": thread_id, "provider": provider}}
+
+    def _prepare(self, thread_id, provider, groq_key, groq_model) -> dict:
+        """Graph config for one message. A Groq key or model from the interface gets a client of
+        its own for this message only; the graph receives just a random id for it, so the key is
+        never written to the conversation database."""
+        llm = self.services.llm_for(provider, groq_key, groq_model)
+        config = self._config(thread_id or uuid.uuid4().hex, provider)
+        if llm is not self.services.llm and llm is not self.services.cloud_llm:  # built for this message
+            request_id = uuid.uuid4().hex
+            self.services.request_llms[request_id] = llm
+            config["configurable"]["llm_request"] = request_id
+        return config
+
+    def _release(self, config: dict) -> None:
+        self.services.request_llms.pop(config["configurable"].get("llm_request"), None)
+
+    def providers(self) -> list[dict]:
+        """Models the interface can switch between (see Services.providers)."""
+        return self.services.providers()
 
     def ask(
         self,
@@ -67,10 +87,17 @@ class CardioAssistant:
         ecg_signal: np.ndarray | None = None,
         sampling_rate: int = 100,
         ecg_name: str = "ECG",
+        provider: str = "local",
+        groq_key: str | None = None,
+        groq_model: str | None = None,
     ) -> dict:
-        thread_id = thread_id or uuid.uuid4().hex
+        config = self._prepare(thread_id, provider, groq_key, groq_model)  # raises ProviderUnavailable first
+        thread_id = config["configurable"]["thread_id"]
         turn = self._turn(message, vitals, ecg_signal, sampling_rate, ecg_name)
-        state = self.graph.invoke(turn, config=self._config(thread_id))
+        try:
+            state = self.graph.invoke(turn, config=config)
+        finally:
+            self._release(config)
         return self._finish(thread_id, message, state, ecg_signal is not None, ecg_name)
 
     def ask_stream(
@@ -81,20 +108,26 @@ class CardioAssistant:
         ecg_signal: np.ndarray | None = None,
         sampling_rate: int = 100,
         ecg_name: str = "ECG",
+        provider: str = "local",
+        groq_key: str | None = None,
+        groq_model: str | None = None,
     ) -> Iterator[dict]:
         """Like ask(), but yields {"type": "token", "text": ...} while the answer is written,
         then one {"type": "done", ...} event with the same fields as ask() returns.
         The tokens have already been through the dose guard (see graph.py)."""
-        thread_id = thread_id or uuid.uuid4().hex
+        config = self._prepare(thread_id, provider, groq_key, groq_model)
+        thread_id = config["configurable"]["thread_id"]
         turn = self._turn(message, vitals, ecg_signal, sampling_rate, ecg_name)
-        config = self._config(thread_id)
         config["configurable"]["stream_tokens"] = True
         state: dict = {}
-        for mode, chunk in self.graph.stream(turn, config=config, stream_mode=["custom", "values"]):
-            if mode == "custom":
-                yield chunk
-            else:
-                state = chunk
+        try:
+            for mode, chunk in self.graph.stream(turn, config=config, stream_mode=["custom", "values"]):
+                if mode == "custom":
+                    yield chunk
+                else:
+                    state = chunk
+        finally:
+            self._release(config)
         yield {"type": "done", **self._finish(thread_id, message, state, ecg_signal is not None, ecg_name)}
 
     @staticmethod
@@ -127,6 +160,8 @@ class CardioAssistant:
             "sources": state["messages"][-1].additional_kwargs.get("sources", []),
             "safety_notes": state.get("safety_notes", []),
             "doses_removed": int(state.get("doses_removed") or 0),
+            "answered_by": state.get("answered_by"),
+            "llm_error": state.get("llm_error"),
             "disclaimer": DISCLAIMER,
         }
 
@@ -155,6 +190,7 @@ class CardioAssistant:
                         "emergency": bool(k.get("emergency", False)),
                         "sources": k.get("sources", []),
                         "safety_notes": k.get("safety_notes", []),
+                        "answered_by": k.get("answered_by"),
                     }
                 )
             messages.append(item)

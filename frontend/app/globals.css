@@ -295,6 +295,186 @@ body.is-resizing {
   gap: 6px;
 }
 
+/* Model switch (top bar): local model by default, Groq when switched on */
+
+.model-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-right: 6px;
+  padding: 5px 12px 5px 8px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  user-select: none;
+}
+
+.model-switch:hover {
+  background: var(--oxblood-tint);
+}
+
+.model-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.model-switch-track {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--rule);
+  box-shadow: inset 0 0 0 1px var(--grid-minor);
+  transition: background 160ms ease;
+}
+
+.model-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--white);
+  box-shadow: 0 1px 2px rgba(26, 34, 56, 0.25);
+  transition: transform 160ms ease;
+}
+
+.model-switch.is-on .model-switch-track {
+  background: var(--oxblood);
+  box-shadow: none;
+}
+
+.model-switch.is-on .model-switch-thumb {
+  transform: translateX(14px);
+}
+
+.model-switch input:focus-visible + .model-switch-track {
+  outline: 2px solid var(--oxblood);
+  outline-offset: 3px;
+}
+
+.model-switch-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.model-switch-sub {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.model-switch.is-disabled {
+  cursor: not-allowed;
+}
+
+.model-switch.is-disabled:hover {
+  background: transparent;
+}
+
+.model-switch.is-disabled .model-switch-text,
+.model-switch.is-disabled .model-switch-track {
+  opacity: 0.55;
+}
+
+.model-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--sheet);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.model-tag.is-cloud {
+  background: var(--caution-tint);
+  color: var(--caution);
+}
+
+.model-tag-name {
+  font-weight: 400;
+}
+
+.cloud-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: var(--caution-tint);
+  font-size: 12.5px;
+  color: var(--caution);
+}
+
+.cloud-note svg {
+  flex: none;
+}
+
+/* Groq settings dialog (reuses the vitals dialog layout) */
+
+.groq-dialog {
+  width: min(520px, 94vw);
+}
+
+.groq-fields {
+  display: grid;
+  gap: 18px;
+}
+
+.groq-fields .field-input select,
+.groq-fields .field-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 10px 12px;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+  outline: none;
+}
+
+.groq-refresh {
+  width: 32px;
+  height: 32px;
+  margin-right: 4px;
+}
+
+.field-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.groq-reset {
+  margin-right: auto;
+}
+
+.groq-fix {
+  margin-top: 10px;
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Buttons and chips */
 
 .btn {
@@ -1659,6 +1839,11 @@ body.is-resizing {
 }
 
 @media (max-width: 720px) {
+  .model-switch-sub,
+  .model-tag-name {
+    display: none;
+  }
+
   .topbar {
     grid-template-columns: auto minmax(0, 1fr);
     padding: 0 12px;
@@ -1734,7 +1919,13 @@ body.is-resizing {
   .history,
   .btn,
   .starter,
-  .sources li {
+  .sources li,
+  .model-switch-track,
+  .model-switch-thumb {
     transition: none;
+  }
+
+  .spin {
+    animation: none;
   }
 }

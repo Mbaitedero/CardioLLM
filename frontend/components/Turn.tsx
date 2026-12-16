@@ -2,8 +2,8 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, FileHeart, Gauge, RotateCcw, ShieldAlert } from "lucide-react";
-import type { ChatResponse, Vitals } from "@/lib/api";
+import { AlertTriangle, Cloud, FileHeart, Gauge, Laptop, RotateCcw, Settings2, ShieldAlert } from "lucide-react";
+import type { AnsweredBy, ChatResponse, Vitals } from "@/lib/api";
 
 export interface TurnData {
   id: string;
@@ -15,6 +15,7 @@ export interface TurnData {
   response?: ChatResponse;
   error?: string;
   streaming?: boolean; // the answer is still being written
+  answeredBy?: AnsweredBy | null; // known while streaming, before the response arrives
 }
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -34,6 +35,17 @@ const withCitations = (text: string) =>
         .map((n) => `[${n.trim()}](#source-${n.trim()})`)
         .join(""),
     );
+
+/** Small label under "CardioLLM": which model wrote this answer. */
+function ModelTag({ by }: { by: AnsweredBy }) {
+  const cloud = by.provider === "groq";
+  return (
+    <span className={`model-tag ${cloud ? "is-cloud" : ""}`} title={cloud ? "Written by Groq (cloud)" : "Written on this computer"}>
+      {cloud ? <Cloud size={12} aria-hidden="true" /> : <Laptop size={12} aria-hidden="true" />}
+      {cloud ? "Groq" : "Local"} <span className="model-tag-name">{by.model}</span>
+    </span>
+  );
+}
 
 function AnswerMarkdown({ text, onCite }: { text: string; onCite: (n: number) => void }) {
   return (
@@ -72,18 +84,22 @@ export default function Turn({
   turn,
   onCite,
   onRetry,
+  onGroqSettings,
 }: {
   turn: TurnData;
   onCite: (n: number) => void;
   onRetry?: () => void;
+  onGroqSettings?: () => void;
 }) {
   const isUser = turn.role === "user";
   const r = turn.response;
+  const by = r ? r.answered_by : turn.answeredBy;
   return (
     <article id={turn.id} className={`turn ${isUser ? "turn-user" : "turn-assistant"}`}>
       <header className="turn-meta">
         <span className="turn-who">{isUser ? "You" : "CardioLLM"}</span>
         <time className="turn-time">{clock(turn.time)}</time>
+        {!isUser && by && <ModelTag by={by} />}
       </header>
 
       <div className="turn-body">
@@ -142,6 +158,11 @@ export default function Turn({
             <div className="answer">
               <AnswerMarkdown text={r.answer} onCite={onCite} />
             </div>
+            {onGroqSettings && by?.provider === "groq" && (r.llm_error === "rate_limit" || r.llm_error === "key_rejected") && (
+              <button type="button" className="btn btn-quiet groq-fix" onClick={onGroqSettings}>
+                <Settings2 size={15} aria-hidden="true" /> Change Groq model or key
+              </button>
+            )}
             {r.safety_notes.length > 0 && (
               <ul className="safety-notes">
                 {r.safety_notes.map((n) => (

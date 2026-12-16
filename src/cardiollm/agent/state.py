@@ -15,6 +15,8 @@ Field lifecycle
     emergency         set by the input safety check for the current turn
     emergency_categories, safety_notes   details for the current turn
     doses_removed     medication amounts the output guard removed from the current answer
+    llm_error         "rate_limit" | "key_rejected" | "unavailable" when the model failed this turn, else None
+    answered_by       {"provider": "local"|"groq", "model": str} of the current answer (None for emergencies)
 """
 
 from __future__ import annotations
@@ -37,3 +39,5 @@ class CardioState(TypedDict, total=False):
     emergency_categories: list[str]
     safety_notes: list[str]
     doses_removed: int
+    answered_by: Optional[dict]
+    llm_error: Optional[str]

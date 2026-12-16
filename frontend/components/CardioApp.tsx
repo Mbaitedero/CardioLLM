@@ -1,12 +1,14 @@
 "use client";
 
 import { CSSProperties, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { FileHeart, Gauge, PanelLeft, PanelRight, Paperclip, SendHorizontal, X } from "lucide-react";
+import { Cloud, FileHeart, Gauge, PanelLeft, PanelRight, Paperclip, SendHorizontal, Settings2, X } from "lucide-react";
 import {
   API_URL,
   ChatResponse,
   EcgFindings,
   Health,
+  Provider,
+  ProviderInfo,
   RiskFindings,
   Sample,
   Source,
@@ -16,6 +18,7 @@ import {
   deleteThread,
   fetchSample,
   getHealth,
+  getProviders,
   getSamples,
   getThread,
   listThreads,
@@ -25,6 +28,7 @@ import {
 import { EcgSignal, guessSamplingRate, parseEcg } from "@/lib/ecg";
 import { labelName } from "@/lib/labels";
 import Link from "next/link";
+import GroqSettings from "./GroqSettings";
 import History from "./History";
 import Resizer from "./Resizer";
 import MonitorLoader, { BeatGlyph } from "./MonitorLoader";
@@ -68,6 +72,7 @@ function turnsFromThread(t: ThreadDetail): TurnData[] {
       risk_findings: null,
       sources: m.sources ?? [],
       safety_notes: m.safety_notes ?? [],
+      answered_by: m.answered_by ?? null,
       disclaimer: t.disclaimer,
     };
     return { id: `${t.thread_id}-${i}`, role: "assistant", text: m.text, time, response };
@@ -77,6 +82,9 @@ function turnsFromThread(t: ThreadDetail): TurnData[] {
 const HISTORY_W = 272;
 const SHEET_W = 452;
 const LAYOUT_KEY = "cardiollm.layout";
+const GROQ_KEY = "cardiollm.groq"; // the model switch, remembered in this browser
+const GROQ_MODEL_KEY = "cardiollm.groqModel"; // Groq settings: model, remembered in this browser
+const GROQ_TAB_KEY = "cardiollm.groqKey"; // Groq settings: API key, this tab only (sessionStorage)
 const SHEET_DRAWER = "(max-width: 960px)"; // below this width the patient sheet is a drawer
 
 export default function CardioApp() {
@@ -109,6 +117,12 @@ export default function CardioApp() {
   const [sheetShown, setSheetShown] = useState(true);
   const [layoutLoaded, setLayoutLoaded] = useState(false);
   const [narrow, setNarrow] = useState(false);
+  // Model switch: off = the local model on this computer (default), on = Groq in the cloud.
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [groqOn, setGroqOn] = useState(false);
+  const [groqModel, setGroqModel] = useState(""); // "" = GROQ_MODEL from .env
+  const [groqKey, setGroqKey] = useState(""); // "" = GROQ_API_KEY from .env
+  const [groqOpen, setGroqOpen] = useState(false);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const textArea = useRef<HTMLTextAreaElement>(null);
@@ -117,6 +131,7 @@ export default function CardioApp() {
   const refreshHealth = useCallback(() => {
     getHealth().then(setHealth).catch(() => setHealth("offline"));
     getSamples().then(setSamples).catch(() => setSamples([]));
+    getProviders().then(setProviders);
   }, []);
 
   const refreshThreads = useCallback(() => {
@@ -190,13 +205,17 @@ export default function CardioApp() {
   };
 
   const run = async (userTurn: TurnData, payload: Parameters<typeof sendMessage>[0], assistantId: string) => {
-    setPending({ startedAt: Date.now(), label: payload.ecg ? "Reading the ECG and writing an answer" : "Writing an answer" });
+    const model =
+      (payload.provider === "groq" && payload.groqModel) || providers.find((p) => p.id === payload.provider)?.model || "";
+    const answeredBy = model ? { provider: payload.provider, model } : null;
+    const writing = payload.provider === "groq" ? "Groq is writing an answer" : "Writing an answer";
+    setPending({ startedAt: Date.now(), label: payload.ecg ? "Reading the ECG and writing an answer" : writing });
     try {
       const r = await streamMessage(payload, (soFar) => {
         setPending((p) => (p && !p.streaming ? { ...p, streaming: true } : p));
         setTurns((t) => [
           ...t.filter((x) => x.id !== assistantId),
-          { id: assistantId, role: "assistant", text: soFar, time: Date.now(), streaming: true },
+          { id: assistantId, role: "assistant", text: soFar, time: Date.now(), streaming: true, answeredBy },
         ]);
       });
       applyResponse(r);
@@ -225,6 +244,9 @@ export default function CardioApp() {
       threadId,
       vitals,
       ecg: ecg ? { blob: ecg.blob, name: ecg.name, samplingRate: ecg.samplingRate } : null,
+      provider,
+      groqModel: provider === "groq" ? groqModel : undefined,
+      groqKey: provider === "groq" ? groqKey : undefined,
     };
     retryPayloads.current[assistantId] = payload;
     if (ecg) setShownEcg({ signal: ecg.signal, name: ecg.name, samplingRate: ecg.samplingRate });
@@ -317,6 +339,44 @@ export default function CardioApp() {
     setSheetShown(true);
   };
 
+  const groq = providers.find((p) => p.id === "groq");
+  const groqAvailable = !!groq?.available || groqKey !== ""; // a key in .env or one typed in this tab
+  const provider: Provider = groqOn && groqAvailable ? "groq" : "local";
+
+  useEffect(() => {
+    try {
+      setGroqOn(localStorage.getItem(GROQ_KEY) === "on");
+      setGroqModel(localStorage.getItem(GROQ_MODEL_KEY) ?? "");
+      setGroqKey(sessionStorage.getItem(GROQ_TAB_KEY) ?? "");
+    } catch {
+      /* storage blocked: stay local */
+    }
+  }, []);
+
+  const saveGroqSettings = (model: string, key: string) => {
+    setGroqModel(model);
+    setGroqKey(key);
+    setGroqOpen(false);
+    try {
+      if (model) localStorage.setItem(GROQ_MODEL_KEY, model);
+      else localStorage.removeItem(GROQ_MODEL_KEY);
+      if (key) sessionStorage.setItem(GROQ_TAB_KEY, key);
+      else sessionStorage.removeItem(GROQ_TAB_KEY);
+    } catch {
+      /* storage blocked: the settings last until the page is reloaded */
+    }
+    if (key) toggleGroq(true); // a key was just entered: the user wants Groq
+  };
+
+  const toggleGroq = (on: boolean) => {
+    setGroqOn(on);
+    try {
+      localStorage.setItem(GROQ_KEY, on ? "on" : "off");
+    } catch {
+      /* ignore */
+    }
+  };
+
   const canSend = !pending && (text.trim() !== "" || ecg !== null || vitals !== null);
   const offline = health === "offline";
   useEffect(() => {
@@ -400,6 +460,42 @@ export default function CardioApp() {
         </div>
 
         <div className="topbar-actions">
+          {groq && (
+            <label
+              className={`model-switch ${provider === "groq" ? "is-on" : ""} ${groqAvailable ? "" : "is-disabled"}`}
+              title={
+                groqAvailable
+                  ? `Off: ${providers.find((p) => p.id === "local")?.model ?? "local model"} on this computer. On: ${groqModel || groq.model} on Groq (faster, needs internet).`
+                  : "Groq needs a key: open Groq settings, or set GROQ_API_KEY in .env and restart the API."
+              }
+            >
+              <input
+                type="checkbox"
+                role="switch"
+                checked={provider === "groq"}
+                disabled={!groqAvailable || !!pending}
+                onChange={(e) => toggleGroq(e.target.checked)}
+              />
+              <span className="model-switch-track" aria-hidden="true">
+                <span className="model-switch-thumb" />
+              </span>
+              <span className="model-switch-text">
+                <Cloud size={15} aria-hidden="true" /> Groq
+                <span className="model-switch-sub">{!groqAvailable ? "key not set" : groqModel || "cloud, fast"}</span>
+              </span>
+            </label>
+          )}
+          {groq && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setGroqOpen(true)}
+              aria-label="Groq settings: model and API key"
+              title="Groq settings: model and API key"
+            >
+              <Settings2 size={19} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn sheet-toggle"
@@ -478,7 +574,13 @@ export default function CardioApp() {
             ) : (
               <div className="transcript" aria-live="polite">
                 {turns.map((t) => (
-                  <Turn key={t.id} turn={t} onCite={cite} onRetry={t.error ? () => retry(t.id) : undefined} />
+                  <Turn
+                    key={t.id}
+                    turn={t}
+                    onCite={cite}
+                    onRetry={t.error ? () => retry(t.id) : undefined}
+                    onGroqSettings={() => setGroqOpen(true)}
+                  />
                 ))}
                 {pending && !pending.streaming && (
                   <article className="turn turn-assistant">
@@ -575,6 +677,12 @@ export default function CardioApp() {
                 </button>
               </div>
             </div>
+            {provider === "groq" && (
+              <p className="cloud-note">
+                <Cloud size={14} aria-hidden="true" /> Groq is on: your messages and findings are sent to Groq&apos;s
+                servers. Switch it off to keep everything on this computer.
+              </p>
+            )}
             <p className="disclaimer">
               Educational project, not a medical device. In an emergency, call your local emergency number.
             </p>
@@ -602,6 +710,18 @@ export default function CardioApp() {
         </aside>
         {sheetOpen && <div className="scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
       </main>
+
+      {groq && (
+        <GroqSettings
+          open={groqOpen}
+          envModel={groq.model}
+          envKey={groq.available}
+          model={groqModel}
+          tabKey={groqKey}
+          onClose={() => setGroqOpen(false)}
+          onSave={saveGroqSettings}
+        />
+      )}
 
       <VitalsDialog
         open={vitalsOpen}

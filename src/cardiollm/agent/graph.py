@@ -18,6 +18,10 @@
 Each node is a plain function that receives the current state and returns only
 the fields it changes. See docs/ARCHITECTURE.md for the design reasoning.
 
+Model choice: configurable "provider" ("local" by default, or "groq" when the user switches
+it on in the interface) picks the model for this message. Every other step, the safety
+checks included, is the same for both.
+
 Streaming: when the graph is run with configurable "stream_tokens" set to True and
 stream_mode "custom" (CardioAssistant.ask_stream), the generate node sends the answer
 piece by piece. Every piece goes through StreamGuard first, so the text shown while
@@ -50,6 +54,21 @@ LLM_UNAVAILABLE = (
     "Sorry, I could not reach the language model right now. "
     "Your findings are still shown below; please try again in a moment."
 )
+GROQ_RATE_LIMIT = (
+    "Groq's rate limit was reached for this model. Wait a minute and send again, "
+    "or choose another Groq model or key in Groq settings, or switch Groq off to use the local model."
+)
+GROQ_KEY_REJECTED = "Groq rejected the API key. Check the key in Groq settings or in .env, or switch Groq off."
+
+
+def _failure(exc: LLMError, provider: str) -> tuple[str, str]:
+    """(message shown to the user, llm_error code) for a failed LLM call."""
+    status = getattr(exc, "status", None)
+    if provider == "groq" and status == 429:
+        return GROQ_RATE_LIMIT, "rate_limit"
+    if provider == "groq" and status in (401, 403):
+        return GROQ_KEY_REJECTED, "key_rejected"
+    return LLM_UNAVAILABLE, "unavailable"
 
 
 def _last_user_text(state: CardioState) -> str:
@@ -69,7 +88,14 @@ def build_graph(services: Services, checkpointer=None):
 
     def input_guard(state: CardioState) -> dict:
         result = detect_emergency(_last_user_text(state))
-        return {"emergency": result.emergency, "emergency_categories": result.categories, "safety_notes": [], "doses_removed": 0}
+        return {
+            "emergency": result.emergency,
+            "emergency_categories": result.categories,
+            "safety_notes": [],
+            "doses_removed": 0,
+            "answered_by": None,
+            "llm_error": None,
+        }
 
     def emergency(state: CardioState) -> dict:
         msg = AIMessage(
@@ -124,25 +150,33 @@ def build_graph(services: Services, checkpointer=None):
         system = build_system_message(state.get("ecg_findings"), state.get("risk_findings"), state.get("retrieved", []))
         history = _to_chat_dicts(state.get("messages", [])[-settings.history_messages:])
         messages = [{"role": "system", "content": system}] + history
-        if (config.get("configurable") or {}).get("stream_tokens"):
-            return {"messages": [AIMessage(_generate_streaming(messages))]}
+        configurable = config.get("configurable") or {}
+        provider = configurable.get("provider") or "local"
+        request_id = configurable.get("llm_request")
+        llm = services.request_llms.get(request_id) if request_id else None
+        llm = llm or services.llm_for(provider)
+        answered_by = {"provider": provider, "model": str(getattr(llm, "model", ""))}
+        if configurable.get("stream_tokens"):
+            answer, error = _generate_streaming(llm, messages, provider)
+            return {"messages": [AIMessage(answer)], "answered_by": answered_by, "llm_error": error}
+        error = None
         try:
-            answer = services.llm.chat(messages)
+            answer = llm.chat(messages)
         except LLMError as exc:
             log.error("%s", exc)
-            answer = LLM_UNAVAILABLE
-        return {"messages": [AIMessage(answer)]}
+            answer, error = _failure(exc, provider)
+        return {"messages": [AIMessage(answer)], "answered_by": answered_by, "llm_error": error}
 
-    def _generate_streaming(messages: list[dict]) -> str:
+    def _generate_streaming(llm, messages: list[dict], provider: str) -> tuple[str, str | None]:
         """Send the answer to the client while it is written; return the full raw answer."""
         write = get_stream_writer()
         guard = StreamGuard(redact=settings.safety_redact_doses)
         parts: list[str] = []
         try:
-            if not hasattr(services.llm, "stream"):  # e.g. a test double: one piece
-                pieces = [services.llm.chat(messages)]
+            if not hasattr(llm, "stream"):  # e.g. a test double: one piece
+                pieces = [llm.chat(messages)]
             else:
-                pieces = services.llm.stream(messages)
+                pieces = llm.stream(messages)
             for piece in pieces:
                 parts.append(piece)
                 safe = guard.feed(piece)
@@ -151,14 +185,15 @@ def build_graph(services: Services, checkpointer=None):
         except LLMError as exc:
             log.error("%s", exc)
             if not parts:
-                write({"type": "token", "text": LLM_UNAVAILABLE})
-                return LLM_UNAVAILABLE
+                message, error = _failure(exc, provider)
+                write({"type": "token", "text": message})
+                return message, error
             parts.append("\n\n(The answer was interrupted. Please try again.)")
             guard.feed(parts[-1])
         rest = guard.flush()
         if rest:
             write({"type": "token", "text": rest})
-        return "".join(parts)
+        return "".join(parts), None
 
     def output_guard(state: CardioState) -> dict:
         last = state["messages"][-1]
@@ -173,7 +208,13 @@ def build_graph(services: Services, checkpointer=None):
         annotated = AIMessage(
             answer,
             id=last.id,
-            additional_kwargs={"emergency": False, "sources": sources, "safety_notes": notes, "time": now_iso()},
+            additional_kwargs={
+                "emergency": False,
+                "sources": sources,
+                "safety_notes": notes,
+                "answered_by": state.get("answered_by"),
+                "time": now_iso(),
+            },
         )
         return {"safety_notes": notes, "doses_removed": removed, "messages": [annotated]}
 

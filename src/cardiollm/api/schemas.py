@@ -23,10 +23,17 @@ class PatientVitals(BaseModel):
     physically_active: bool = True
 
 
+Provider = Literal["local", "groq"]
+
+
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
     thread_id: Optional[str] = Field(None, description="Reuse to continue a conversation; omit to start a new one")
     vitals: Optional[PatientVitals] = None
+    provider: Provider = Field("local", description="Model for this message: local (default) or groq (needs GROQ_API_KEY)")
+    groq_model: Optional[str] = Field(
+        None, max_length=100, description="Groq model for this message instead of GROQ_MODEL (Groq settings in the interface)"
+    )
 
 
 class Source(BaseModel):
@@ -35,6 +42,11 @@ class Source(BaseModel):
     source: str
     url: str = ""
     score: Optional[float] = None
+
+
+class AnsweredBy(BaseModel):
+    provider: str
+    model: str
 
 
 class ChatResponse(BaseModel):
@@ -46,4 +58,6 @@ class ChatResponse(BaseModel):
     sources: list[Source] = []
     safety_notes: list[str] = []
     doses_removed: int = 0
+    answered_by: Optional[AnsweredBy] = None  # None for the fixed emergency message
+    llm_error: Optional[str] = None  # rate_limit | key_rejected | unavailable when the model failed
     disclaimer: str

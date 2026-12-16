@@ -18,13 +18,43 @@ Every response contains a `thread_id`. Send it back with the next message to con
 {
   "status": "ok",
   "components": {
-    "llm": "cardiollm @ http://localhost:11434/v1",
+    "llm": "qwen3.5:4b @ http://localhost:11434/v1",
+    "groq": true,
     "ecg_model": true,
     "risk_model": true,
     "knowledge_base": true
   }
 }
 ```
+
+`groq` is `true` when `GROQ_API_KEY` is set, so the interface's Groq switch can be used.
+
+## `GET /llm/providers`
+
+The models the interface's switch can choose from. No key or URL is ever included.
+
+```json
+[
+  {"id": "local", "label": "Local", "model": "qwen3.5:4b", "available": true, "cloud": false},
+  {"id": "groq", "label": "Groq", "model": "openai/gpt-oss-120b", "available": true, "cloud": true}
+]
+```
+
+`available` is `false` for Groq when `GROQ_API_KEY` is not set. `cloud` is `true` when messages leave the machine.
+
+## `GET /llm/groq/models`
+
+Chat models Groq offers, for the Groq settings panel. Uses the key in the optional `X-Groq-Key` header, else `GROQ_API_KEY`. Speech and safety-classifier models are left out.
+
+```json
+{"default": "openai/gpt-oss-120b", "models": [{"id": "llama-3.3-70b-versatile", "context_window": 131072}, {"id": "openai/gpt-oss-120b", "context_window": 131072}]}
+```
+
+Errors: `400` no key anywhere, `401` Groq rejected the key, `502` Groq could not be reached.
+
+## Groq key and model from the interface
+
+`.env` stays the default. For one message, the interface can send another Groq model (`groq_model`, in the body or form) and another key (header `X-Groq-Key`), for example after a rate limit. The API uses them for that message only: the key is never written to the conversation database, never logged and never returned.
 
 ## `POST /chat`
 
@@ -35,6 +65,8 @@ Text message, optionally with vitals. Content type `application/json`.
 | `message` | string | yes | 1 to 4,000 characters |
 | `thread_id` | string | no | continue a conversation |
 | `vitals` | object | no | see PatientVitals below |
+| `provider` | string | no | `local` (default) or `groq`: which model answers this message. `groq` returns 400 when there is no key (`.env` or `X-Groq-Key`) |
+| `groq_model` | string | no | with `groq`: model for this message instead of `GROQ_MODEL` |
 
 **PatientVitals**
 
@@ -63,6 +95,8 @@ Message plus an ECG file. Content type `multipart/form-data`.
 | `thread_id` | string | no | continue a conversation |
 | `sampling_rate` | int | no | samples per second of the file, default 100 |
 | `vitals` | string | no | PatientVitals as a JSON string |
+| `provider` | string | no | `local` (default) or `groq`, as in `/chat` |
+| `groq_model` | string | no | as in `/chat` |
 
 **ECG file format:** 12 leads in the standard order `I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6`, values in millivolts. Shape `(samples, 12)` or `(12, samples)`. CSV: one row per sample, header optional. Any length and sampling rate are accepted: the signal is resampled to 100 Hz and cropped or padded to 10 seconds. Ready-made examples are exported by notebook 01 to `models/ecg/samples/`.
 
@@ -136,6 +170,8 @@ The demo ECGs exported by notebook 01 (`models/ecg/samples/`), so the interface 
   ],
   "safety_notes": [],
   "doses_removed": 0,
+  "answered_by": {"provider": "local", "model": "qwen3.5:4b"},
+  "llm_error": null,
   "disclaimer": "CardioLLM is an educational project, not a medical device. ..."
 }
 ```
@@ -145,6 +181,8 @@ The demo ECGs exported by notebook 01 (`models/ecg/samples/`), so the interface 
 - `ecg_findings`, `risk_findings`: latest results in this conversation (`null` if none yet). If a model is not available they contain `"error": true` and an explanatory `summary`.
 - `safety_notes`: warnings to display prominently (medication amounts removed, definitive diagnosis).
 - `doses_removed`: how many medication amounts the output guard removed from this answer (shown as "[dose removed]").
+- `answered_by`: which model wrote this answer (`null` for the fixed emergency message). Saved with the conversation, so `GET /threads/{id}` returns it for every answer.
+- `llm_error`: `null`, or why the model gave no real answer: `rate_limit` (Groq's limit for that model), `key_rejected` (Groq refused the key) or `unavailable`. The answer then explains what to do.
 - `disclaimer`: show it permanently in the UI.
 
 ## Python examples

@@ -41,6 +41,22 @@ export interface Source {
   score?: number | null;
 }
 
+/** Which model writes the answers: the local one (default) or Groq, switched in the top bar. */
+export type Provider = "local" | "groq";
+
+export interface ProviderInfo {
+  id: Provider;
+  label: string;
+  model: string;
+  available: boolean; // Groq: only when GROQ_API_KEY is set on the server
+  cloud: boolean; // true when the conversation leaves this computer
+}
+
+export interface AnsweredBy {
+  provider: Provider;
+  model: string;
+}
+
 export interface ChatResponse {
   thread_id: string;
   answer: string;
@@ -50,12 +66,14 @@ export interface ChatResponse {
   sources: Source[];
   safety_notes: string[];
   doses_removed?: number;
+  answered_by?: AnsweredBy | null; // null for the fixed emergency message
+  llm_error?: "rate_limit" | "key_rejected" | "unavailable" | null; // the model failed for this answer
   disclaimer: string;
 }
 
 export interface Health {
   status: string;
-  components: { llm: string; ecg_model: boolean; risk_model: boolean; knowledge_base: boolean };
+  components: { llm: string; groq?: boolean; ecg_model: boolean; risk_model: boolean; knowledge_base: boolean };
 }
 
 export interface Sample {
@@ -81,6 +99,33 @@ export async function getHealth(): Promise<Health> {
   return res.json();
 }
 
+/** Models the top bar switch can choose from. An older API without the switch gives []. */
+export async function getProviders(): Promise<ProviderInfo[]> {
+  try {
+    const res = await fetch(`${API_URL}/llm/providers`, { cache: "no-store" });
+    return res.ok ? res.json() : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface GroqModel {
+  id: string;
+  context_window?: number | null;
+}
+
+/** Chat models Groq offers to this key (the typed one, else the .env key on the server). */
+export async function getGroqModels(key: string): Promise<{ default: string; models: GroqModel[] }> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/llm/groq/models`, { cache: "no-store", headers: key ? { "X-Groq-Key": key } : {} });
+  } catch {
+    throw new Error("Can't reach the CardioLLM API.");
+  }
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json();
+}
+
 export async function getSamples(): Promise<Sample[]> {
   const res = await fetch(`${API_URL}/samples`, { cache: "no-store" });
   if (!res.ok) return [];
@@ -98,10 +143,16 @@ export interface ChatArgs {
   threadId: string | null;
   vitals: Vitals | null;
   ecg: { blob: Blob; name: string; samplingRate: number } | null;
+  provider: Provider;
+  groqModel?: string; // Groq settings: another model for this message ("" or missing = .env)
+  groqKey?: string; // Groq settings: key from this tab, sent as a header, never stored by the API
 }
 
 async function postChat(args: ChatArgs, stream: boolean): Promise<Response> {
   const suffix = stream ? "/stream" : "";
+  const groq = args.provider === "groq";
+  const keyHeader: Record<string, string> = groq && args.groqKey ? { "X-Groq-Key": args.groqKey } : {};
+  const groqModel = groq && args.groqModel ? args.groqModel : undefined;
   try {
     if (args.ecg) {
       const form = new FormData();
@@ -110,12 +161,20 @@ async function postChat(args: ChatArgs, stream: boolean): Promise<Response> {
       form.append("sampling_rate", String(args.ecg.samplingRate));
       if (args.threadId) form.append("thread_id", args.threadId);
       if (args.vitals) form.append("vitals", JSON.stringify(args.vitals));
-      return await fetch(`${API_URL}/chat/ecg${suffix}`, { method: "POST", body: form });
+      form.append("provider", args.provider);
+      if (groqModel) form.append("groq_model", groqModel);
+      return await fetch(`${API_URL}/chat/ecg${suffix}`, { method: "POST", body: form, headers: keyHeader });
     }
     return await fetch(`${API_URL}/chat${suffix}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: args.message, thread_id: args.threadId, vitals: args.vitals }),
+      headers: { "Content-Type": "application/json", ...keyHeader },
+      body: JSON.stringify({
+        message: args.message,
+        thread_id: args.threadId,
+        vitals: args.vitals,
+        provider: args.provider,
+        groq_model: groqModel,
+      }),
     });
   } catch {
     throw new Error(`Can't reach the CardioLLM API at ${API_URL}. Start it with: python -m cardiollm.api`);
@@ -197,6 +256,7 @@ export interface ThreadMessage {
   emergency?: boolean;
   sources?: Source[];
   safety_notes?: string[];
+  answered_by?: AnsweredBy | null;
 }
 
 export interface ThreadDetail extends ThreadSummary {
