@@ -1,0 +1,68 @@
+# CardioLLM from Docker Hub: no repository, no build, everything runs on this computer.
+#
+# Teammates run it straight from Docker Hub (Docker Desktop with Compose 2.34 or newer):
+#   docker compose -p cardiollm -f oci://docker.io/muhammedjohn/cardiollm-compose:latest up -d
+#   then open http://localhost:3000   (first run downloads about 7.5 GB, including the model)
+#
+# Optional, set before the command:  GROQ_API_KEY=gsk_...  (Groq switch)   WEB_PORT=3001  (if 3000 is busy)
+#
+# This folder has no .env on purpose: publishing it can never include anyone's key.
+# Published by the project owner with:
+#   docker compose -f deploy/compose.yaml publish muhammedjohn/cardiollm-compose:latest
+
+name: cardiollm
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # Runs once: downloads Qwen3.5 4B into the ollama volume (does nothing if it is already there).
+  ollama-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["ollama", "pull", "qwen3.5:4b"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: muhammedjohn/cardiollm-api:latest
+    environment:
+      LLM_BASE_URL: http://ollama:11434/v1
+      LLM_MODEL: qwen3.5:4b
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    volumes:
+      - conversations:/data
+    ports:
+      - target: 8000
+        published: "8000"
+    depends_on:
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+
+  web:
+    image: muhammedjohn/cardiollm-web:latest
+    ports:
+      - target: 3000
+        published: "${WEB_PORT:-3000}"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  ollama:
+  conversations:

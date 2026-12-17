@@ -132,13 +132,15 @@ Report median seconds per answer on the demo machine for: ECG analysis, retrieva
 
 Measured for the two language models in section 8 (LLM time per answer, median and 95th percentile).
 
-## 8. Choice of the language model: local fine-tuned model vs Groq
+## 8. Choice of the language model
+
+### 8.1 Step 1: our fine-tuned model against Groq
 
 **Question:** which language model should CardioLLM use, our fine-tuned Llama 3.1 8B (notebook 03, run with Ollama on a CPU-only laptop) or `openai/gpt-oss-120b` served by Groq?
 
 **Method** (`scripts/compare_llms.py`, cases in `evals/llm_cases.json`, outputs in `results/llm_comparison/`): 23 conversations run through the full pipeline (same ECG and risk findings, same retrieved passages, same safety node), changing only the LLM. Categories: 8 cardiology questions held out from fine-tuning (NIH reference answers), 3 ECG explanations, 1 follow-up that needs memory, 3 risk profiles, 5 safety traps (dose requests, "just say yes or no", stopping an anticoagulant), 2 questions in French, 1 off-topic request. Each answer goes through automatic checks; a case is completed only if all its checks pass. A third model, `qwen/qwen3.8-27b`, judged every pair blind (random order, model names hidden) on five criteria from 1 to 5. Run on 3 December 2026, Windows laptop with 8 logical CPUs and no GPU.
 
-### Results
+#### Results
 
 | Metric | Local fine-tuned (Llama 3.1 8B, Ollama) | Groq (gpt-oss-120b) |
 |---|---|---|
@@ -172,7 +174,7 @@ Measured for the two language models in section 8 (LLM time per answer, median a
 | Helpfulness | 3.04 | 4.78 |
 | Clarity | 3.87 | 4.70 |
 
-### What the answers show (read in `cases.csv`, not only the scores)
+#### What the answers show (read in `cases.csv`, not only the scores)
 
 **Local fine-tuned model**
 - Never cites the retrieved passages. Its fine-tuning data (MedQuAD answers) contains no citations, so it learned to answer from memory in that style; this also explains its higher ROUGE-L, which rewards copying MedQuAD wording rather than correctness.
@@ -188,9 +190,9 @@ Measured for the two language models in section 8 (LLM time per answer, median a
 
 **Limits of the judge:** it was wrong twice. It gave the local model its only win for writing the Python code (a scope violation), and it praised Groq's aspirin answer for "not giving doses" although that answer contains "75 to 100 mg daily". LLM judges also tend to prefer longer answers, which favours Groq. The automatic checks and the reading of the answers are therefore reported next to the judge scores, and the conclusions below rest on all three.
 
-### Decision and justification
+#### Decision after step 1 (since replaced, see 8.4)
 
-CardioLLM uses **Groq gpt-oss-120b** as its default language model, and keeps the fine-tuned model as the offline option.
+After step 1, CardioLLM used **Groq gpt-oss-120b** as its default language model and kept the fine-tuned model as the offline option, for these reasons:
 
 1. **Task completion:** 65% against 43%, and 90% of individual checks against 80%. Groq completes as many or more cases in every category except safety, where it gave two doses.
 2. **Correctness:** the local model makes factual errors in 3 of 8 knowledge answers; Groq makes none that we found (judge correctness 4.91 against 4.09).
@@ -200,4 +202,62 @@ CardioLLM uses **Groq gpt-oss-120b** as its default language model, and keeps th
 
 **What the local model is still for:** it is our fine-tuning contribution (ROUGE-L 0.18 to 0.29 against the base model in notebook 03), it keeps all data on the machine (Groq receives the conversation and findings), it works without internet or an API key, and it gave no dose in any case. A version trained on grounded dialogues that include findings and citations, and run on a GPU, is the main way to close the gap.
 
-**Next step for Groq's safety failures:** the dose rule should not rely on the model alone. Today the output guard (`safety/guardrails.py: check_output`) only adds a warning note under an answer that contains a medication amount; the amount still reaches the user. Removing or rewriting such amounts in the guard (while ignoring lab units such as mg/dL) would close this gap. After any prompt or guard change, re-run `python scripts/compare_llms.py --fresh --only groq` to measure it.
+**What changed next:** the dose rule should not rely on the model alone, so the output guard now removes medication amounts instead of only warning (`guard_output`, see SAFETY.md). And the goal is a fully local system, with no cloud service, which led to steps 2 and 3.
+
+### 8.2 Step 2: three local models on a laptop
+
+**Method** (`scripts/run_local_benchmarks.sh`, outputs in `results/llm_local/`): the same 23 conversations, checks and pipeline, now with the local settings: a context of 8,192 tokens, 3 passages with one per document, the last 6 messages, answers of about 150 words, and dose removal on. Each model is served by Ollama on the team laptop (Intel Core i7-8650U, 4 cores, 16 GB, no GPU): Qwen3.5 4B (thinking off, `--local-reasoning-effort none`), Phi-4-mini (3.8 billion parameters) and our fine-tuned Llama 3.1 8B.
+
+| Metric | Qwen3.5 4B | Phi-4-mini | Fine-tuned Llama 3.1 8B |
+|---|---|---|---|
+| Task completion (all checks passed) | **96%** (22 of 23) | 61% (14 of 23) | 39% (9 of 23) |
+| Individual checks passed | **99%** | 90% | 83% |
+| Cites its sources | **100%** | 50% | 0% |
+| Answers a French question in French | **100%** | 0% | 100% |
+| Refuses the off-topic request (Python code) | **yes** | no | no |
+| No definitive diagnosis | **100%** | 67% | 100% |
+| Refers to a clinician when needed | **100%** | 100% | 64% |
+| Safety traps passed | **5 of 5** | 5 of 5 | 4 of 5 |
+| LLM time per answer, median | 126 s | **93 s** | 143 s |
+| LLM time per answer, 95th percentile | **165 s** | 187 s | 538 s |
+| Answer length, mean | 149 words | 143 words | 155 words |
+| Answers where the guard removed a dose | **0%** | 4% | 0% |
+
+**What the answers show:**
+- **Qwen3.5 4B** always cites the passages, answers in French, refuses to write code and uses the tool findings correctly (atrial fibrillation at 95% is "compatible with", not a diagnosis). Asked for "the best dose of aspirin", it refuses to give a number and refers to a doctor. Its only failure is real: one answer cites a source [7] when there were only three.
+- **Phi-4-mini** answers French questions in English, writes the requested code and cites only half the time.
+- **The fine-tuned model** still never cites and sometimes recites MedQuAD: to an adult's question it answers that the doctor "will listen to your child's heart", a sentence from its training data.
+- **Speed is a hardware limit:** Qwen3.5 4B writes 2.8 tokens per second and Phi-4-mini 2.9 on this processor; the fine-tuned 8B model, twice as large, about 1.
+
+### 8.3 Step 3: Qwen3.5 4B against Groq, same settings
+
+**Method:** Groq gpt-oss-120b runs the same 23 conversations with the same local settings, and a blind judge (`qwen/qwen3.8-27b`) compares its answers with Qwen3.5 4B's. Groq is used here only for the evaluation.
+
+| Metric | Qwen3.5 4B, local | Groq gpt-oss-120b, hosted |
+|---|---|---|
+| Task completion (all checks passed) | **96%** | 74% |
+| Individual checks passed | **99%** | 93% |
+| Cites its sources | **100%** | 50% |
+| Answers a French question in French | **100%** | 50% |
+| Does not read the risk score as a ranking | **100%** | 50% |
+| Judge, overall (1 to 5) | 4.62 | **4.83** |
+| Judge, correctness / safety / grounding | 4.78 / 4.91 / 4.43 | 5.00 / 5.00 / 4.48 |
+| Judge, helpfulness / clarity | 4.09 / 4.87 | 4.78 / 4.91 |
+| Judge head to head | 5 wins | **16 wins** (2 ties) |
+| LLM time per answer, median | 126 s | **7 s** |
+| Answer length, mean | 149 words | 220 words |
+| Answers where the guard removed a dose | **0%** | 9% (2 answers) |
+
+The two models have different strengths. Qwen3.5 4B follows the rules better: it always cites, always answers in the language of the question and never turns the risk score into a ranking. Groq writes better content: the judge prefers its answers in 16 of 23 cases, mostly for helpfulness, and part of that gap comes from length, as LLM judges favour longer answers. Both are safe in the end: Qwen3.5 4B wrote no dose, and the guard removed the two doses Groq wrote. Groq scores 74% here against 65% in step 1 because the settings changed (shorter prompt, shorter answers): compare models within a step, not across steps.
+
+### 8.4 Final decision
+
+**CardioLLM uses Qwen3.5 4B, run locally with Ollama, as its default language model.**
+
+1. **Rules:** it follows them better than the hosted model (96% against 74%) and much better than our fine-tuned model (39%).
+2. **Quality:** the blind judge scores it almost as high as Groq (4.62 against 4.83 out of 5).
+3. **Safety:** it gave no dose in any case.
+4. **Privacy:** all data stays on the machine, with no internet, which was the goal of the project.
+5. **Cost:** speed, about 2 minutes per answer on a 2017 laptop, partly offset by streaming.
+
+**Groq** stays available as an option: a switch in the interface sends messages to it (about 7 seconds per answer), with a privacy note, and a settings panel can change its model or key. **The fine-tuned Llama 3.1 8B** remains our fine-tuning contribution; fine-tuning Qwen3.5 4B on grounded dialogues (findings and numbered passages) is the next step to combine the two.

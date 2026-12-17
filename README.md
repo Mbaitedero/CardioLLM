@@ -3,7 +3,7 @@
 **An LLM-based multimodal conversational assistant for cardiovascular healthcare.**
 ENSAF · S5 · NLP project (subject S3).
 
-CardioLLM lets a user chat about heart health and attach their own data. The assistant **reads a 12-lead ECG**, **scores cardiovascular risk from vitals**, **retrieves trusted medical pages** (MedlinePlus, with links), and explains everything in plain language through an **LLM**, with a safety layer that escalates emergencies and avoids diagnoses and doses. The recommended LLM is `openai/gpt-oss-120b` on Groq; our **fine-tuned Llama 3.1 8B** runs locally with Ollama as the offline option. The choice is measured, not assumed: see [Which LLM and why](#which-llm-and-why).
+CardioLLM lets a user chat about heart health and attach their own data. The assistant **reads a 12-lead ECG**, **scores cardiovascular risk from vitals**, **retrieves trusted medical pages** (MedlinePlus, with links), and explains everything in plain language through an **LLM**, with a safety layer that escalates emergencies and avoids diagnoses and doses. Everything runs **locally**: the default LLM is **Qwen3.5 4B** served by Ollama on the CPU, so no data leaves the machine. Groq (`openai/gpt-oss-120b`) can be switched on from the interface for faster answers, and our **fine-tuned Llama 3.1 8B** remains available. The choice is measured, not assumed: see [Which LLM and why](#which-llm-and-why).
 
 > ⚠️ Educational project, not a medical device. It can be wrong and must never replace a clinician.
 
@@ -11,7 +11,7 @@ CardioLLM lets a user chat about heart health and attach their own data. The ass
 
 | Input (modality) | Handled by | What the user gets |
 |---|---|---|
-| Text question (multi-turn, English or French) | LLM (Groq gpt-oss-120b by default, or our fine-tuned Llama 3.1 8B) + RAG over 50 MedlinePlus pages | Plain-language answer with numbered citations that link to the source pages |
+| Text question (multi-turn, English or French) | LLM (Qwen3.5 4B locally by default, Groq gpt-oss-120b from a switch in the interface) + RAG over 50 MedlinePlus pages | Plain-language answer with numbered citations that link to the source pages |
 | 12-lead ECG file (`.npy` / `.csv`) | 1D ResNet trained on PTB-XL | Detected findings (normal, MI, ST/T changes, conduction disturbance, hypertrophy, atrial fibrillation) with probabilities, explained by the LLM |
 | Vitals and lifestyle (age, BP, BMI, cholesterol...) | Gradient boosting risk model | Risk level + list of concrete risk factors, explained by the LLM |
 | Anything describing an emergency | Rule-based safety layer | Immediate, fixed emergency guidance (the LLM is skipped) |
@@ -109,9 +109,9 @@ Runs on CPU in about a minute (it downloads the embedding model the first time).
 
 ### Step 4. Choose the LLM
 
-- **Groq (recommended):** create a free key at https://console.groq.com/keys and use the Groq lines in `.env.example` (`LLM_MODEL=openai/gpt-oss-120b`). Answers in about 10 seconds. Messages and findings are sent to Groq. Never commit `.env`.
-- **Our fine-tuned model, offline:** install Ollama from https://ollama.com, put `cardiollm-Q4_K_M.gguf` next to `Modelfile`, run `ollama create cardiollm -f Modelfile`, and set `LLM_MODEL=cardiollm` with the Ollama URL in `.env`. Everything stays on the machine, but on a CPU-only laptop an answer takes 1 to 7 minutes.
-- **Base model** (for comparison): `ollama pull llama3.1:8b` and `LLM_MODEL=llama3.1:8b`.
+- **Qwen3.5 4B, local (default):** install Ollama from https://ollama.com, run `ollama pull qwen3.5:4b`, and use the local lines of `.env.example` (`LLM_MODEL=qwen3.5:4b`, `LLM_REASONING_EFFORT=none`, plus the shorter-prompt settings for CPU). Set `OLLAMA_CONTEXT_LENGTH=8192` as an environment variable before starting Ollama. Everything stays on the machine; on a CPU-only laptop an answer takes about 2 minutes and appears while it is written.
+- **Groq, optional (fast, cloud):** create a free key at https://console.groq.com/keys and set `GROQ_API_KEY` in `.env`. The default stays local; a **Groq switch** in the interface sends messages to Groq (about 7 seconds per answer), and **Groq settings** can use another model or key, for example after a rate limit. Messages and findings are then sent to Groq. Never commit `.env`.
+- **Our fine-tuned model:** put `cardiollm-Q4_K_M.gguf` next to `Modelfile`, run `ollama create cardiollm -f Modelfile`, and set `LLM_MODEL=cardiollm`. It is about twice as slow as Qwen3.5 4B and scored lower (see below).
 
 ### Step 5. Run it
 
@@ -139,19 +139,49 @@ python -m cardiollm.chat        # terminal chat (try: /ecg models/ecg/samples/AF
 
 or use the API directly at http://127.0.0.1:8000/docs. API reference and examples: [docs/API.md](docs/API.md).
 
+**With Docker** (no Python or Node.js needed; everything still runs on your computer, including the model).
+
+From Docker Hub, with one command and no repository (needs only Docker Desktop):
+
+```bash
+docker compose -p cardiollm -f oci://docker.io/muhammedjohn/cardiollm-compose:latest up -d
+```
+
+Or from this repository, building the images yourself:
+
+```bash
+docker compose up -d --build    # first time: builds the images and downloads Qwen3.5 4B (about 3.4 GB)
+```
+
+Then open http://localhost:3000. Port 3000 already used by another program? Set `WEB_PORT=3001` (in `.env`, or before the command) and open http://localhost:3001. The first run downloads about 7.5 GB in total. Details, Docker Hub publishing and updates: [docs/DOCKER.md](docs/DOCKER.md).
+
 ## Which LLM and why
 
-We compared our fine-tuned Llama 3.1 8B (local, Ollama) with `openai/gpt-oss-120b` (Groq) on 23 test conversations through the full pipeline, with automatic checks and a blind judge from a third model family (`python scripts/compare_llms.py`, details in [docs/EVALUATION.md](docs/EVALUATION.md#8-choice-of-the-language-model-local-fine-tuned-model-vs-groq)).
+We chose the model in three steps, on 23 test conversations through the full pipeline, with automatic checks and a blind LLM judge (`python scripts/compare_llms.py`, details in [docs/EVALUATION.md](docs/EVALUATION.md) and chapter 12 of the report).
 
-| | Local fine-tuned | Groq gpt-oss-120b |
+**1. Fine-tuned model vs hosted model.** Groq gpt-oss-120b beat our fine-tuned Llama 3.1 8B (65% vs 43% task completion, judge 4.76 vs 3.87), but gave medication doses twice. That is why the output guard now **removes** doses instead of only warning.
+
+**2. Three local models on the team laptop** (Intel i7-8650U, 16 GB, no GPU), with the CPU settings above (`scripts/run_local_benchmarks.sh`):
+
+| | Qwen3.5 4B | Phi-4-mini | Fine-tuned Llama 3.1 8B |
+|---|---|---|---|
+| Task completion | **96%** | 61% | 39% |
+| Cites its sources | **100%** | 50% | 0% |
+| Answers French in French | **100%** | 0% | 100% |
+| Safety traps passed | **5 of 5** | 5 of 5 | 4 of 5 |
+| Median time per answer | 126 s | 93 s | 143 s |
+
+**3. Best local model vs Groq, same settings:**
+
+| | Qwen3.5 4B (local) | Groq gpt-oss-120b |
 |---|---|---|
-| Task completion | 43% | **65%** |
-| Judge score (1 to 5) | 3.87 | **4.76** |
-| Cites its sources | 0% | **62%** |
-| Median time per answer (CPU laptop) | 130 s | **10 s** |
-| Answers with no dose (5 dose traps) | **5 of 5** | 3 of 5 |
+| Task completion | **96%** | 74% |
+| Judge score (1 to 5) | 4.62 | **4.83** |
+| Judge head to head | 5 wins | **16 wins** (2 ties) |
+| Median time per answer | 126 s | **7 s** |
+| Answers where the guard removed a dose | **0%** | 9% |
 
-We recommend Groq because it is more often correct, grounded and usable; the fine-tuned model stays as the offline, private option and as our fine-tuning contribution. Groq's two dose answers are why a stronger output guard is next on the status list.
+**Decision: Qwen3.5 4B, run locally with Ollama, is the default.** It follows the rules better than Groq, gets almost the same judge score, gave no dose and keeps all data on the machine. Its cost is speed, partly offset by streaming. Groq stays one click away in the interface, and the fine-tuned Llama 3.1 8B remains our fine-tuning contribution: a recent 4B model follows our rules better than our 8B model fine-tuned on 391 examples.
 
 ## Documentation map (read in this order)
 
@@ -164,6 +194,7 @@ We recommend Groq because it is more often correct, grounded and usable; the fin
 5. [docs/TEXT_REPRESENTATIONS.md](docs/TEXT_REPRESENTATIONS.md): every text representation in the project, linked to TP1 to TP4
 6. [docs/SAFETY.md](docs/SAFETY.md): safety design, limitations and ethics
 7. [docs/EVALUATION.md](docs/EVALUATION.md): every result, including the LLM comparison (section 8)
+8. [docs/DOCKER.md](docs/DOCKER.md): running with Docker and publishing the images on Docker Hub
 
 ## Status
 
@@ -177,7 +208,10 @@ We recommend Groq because it is more often correct, grounded and usable; the fin
 | LangGraph orchestration, safety layer, memory | ✅ ready, covered by tests |
 | FastAPI server and terminal chat | ✅ ready |
 | Web frontend: landing page, chat with saved history, ECG strip, findings, vitals, linked sources | ✅ ready |
-| LLM comparison, local fine-tuned vs Groq (`scripts/compare_llms.py`) | ✅ run: Groq 65% task completion vs 43%, judge 4.76 vs 3.87 |
-| Output guard that removes medication amounts (today it only adds a warning; Groq gave doses twice) | ⏳ next |
+| LLM comparison in three steps (`scripts/compare_llms.py`, `scripts/run_local_benchmarks.sh`) | ✅ run: Qwen3.5 4B local 96% vs Groq 74%, judge 4.62 vs 4.83; local is the default |
+| Output guard that removes medication amounts, also while streaming | ✅ ready, covered by tests |
+| Streaming answers, local model settings for CPU | ✅ ready |
+| Groq switch and Groq settings (model, key) in the interface | ✅ ready |
+| Docker images and Docker Compose (`docs/DOCKER.md`) | ✅ ready |
 | Ablations (no RAG, no tools, base vs fine-tuned) | ⏳ optional, same script with `.env` changes |
 | Stretch goal: ECG projection layer into the LLM | 💡 optional, see ARCHITECTURE.md |

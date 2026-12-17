@@ -50,7 +50,7 @@ flowchart TB
         RET[Retriever · rag/retriever.py]
         KB[(BM25 + dense index<br/>models/rag_index)]
         SAFE[Safety · safety/guardrails.py]
-        LLM[Ollama serving cardiollm GGUF]
+        LLM[Ollama serving Qwen3.5 4B<br/>or Groq when switched on]
     end
     Q ==> API
     F ==> API
@@ -67,7 +67,7 @@ flowchart TB
     N4 -. best retrieval settings in .env .-> RET
 ```
 
-Training happens **offline** on Colab; the app only loads the saved artifacts. The runtime needs no GPU (the LLM runs through Ollama, faster with a GPU but fine on CPU for a demo).
+Training happens **offline** on Colab; the app only loads the saved artifacts. The runtime needs no GPU: the default LLM, Qwen3.5 4B, runs through Ollama on the CPU (about 2 minutes per answer on the team laptop, streamed while it is written).
 
 ## 4. What happens during one turn
 
@@ -80,7 +80,7 @@ sequenceDiagram
     participant G as LangGraph
     participant E as ECG model
     participant R as Retriever
-    participant L as LLM (Ollama)
+    participant L as LLM (Ollama, or Groq)
     U->>A: POST /chat/ecg (file, message, thread_id)
     A->>A: load_ecg_bytes: validate file, shape (samples, 12)
     A->>G: invoke(messages + ecg_input, thread_id)
@@ -88,10 +88,10 @@ sequenceDiagram
     G->>E: run_tools: resample 100 Hz, normalise, predict
     E-->>G: ecg_findings {probabilities, positive_labels, summary}
     G->>R: retrieve: question + names of flagged findings
-    R-->>G: top 4 passages with titles and sources
+    R-->>G: top 3 passages (one per document) with titles and sources
     G->>L: generate: system prompt + findings + passages + chat history
     L-->>G: answer citing [1], [2]
-    G->>G: output_guard: doses? definitive diagnosis?
+    G->>G: output_guard: remove doses, note a definitive diagnosis
     G-->>A: final state (saved under thread_id)
     A-->>U: answer, findings, sources, safety notes, disclaimer
 ```
@@ -200,13 +200,15 @@ An arrhythmia is a problem with the speed or rhythm of the heartbeat. Atrial fib
 
 **Serving:** notebook 03 exports the merged model to **GGUF** (4-bit `Q4_K_M`, about 5 GB). Ollama serves it locally (`Modelfile` holds the Llama 3.1 chat template). `llm/client.py` talks to any **OpenAI-compatible** endpoint, so switching to the base model, LM Studio, vLLM or a hosted API is a `.env` change.
 
-**Hosted option (Groq), recommended:** the app can call Groq instead (`openai/gpt-oss-120b`, about 10 seconds per answer). It is a reasoning model, so `LLM_REASONING_EFFORT=low` keeps its hidden reasoning short and `LLM_MAX_TOKENS=2000` leaves room for it. The ECG model, risk model, retrieval and safety layer stay local in both modes; the conversation and findings are sent to Groq.
+**Default model, local:** `LLM_*` in `.env` points at Ollama serving **Qwen3.5 4B** (`ollama pull qwen3.5:4b`). On the team laptop (Intel i7-8650U, 16 GB, no GPU) it writes about 2.8 tokens per second, so the local settings keep the prompt short and the answers to about 150 words: `RAG_TOP_K=3`, `RAG_MAX_CHUNKS_PER_DOC=1`, `HISTORY_MESSAGES=6`, `LLM_MAX_TOKENS=500`, a context of 8,192 tokens (`OLLAMA_CONTEXT_LENGTH`, and `num_ctx` in the Modelfile), and `LLM_REASONING_EFFORT=none`, because Qwen3.5's hidden "thinking" would otherwise send the text to a separate field and leave the answer empty. Answers are streamed (`POST /chat/stream`), so the first sentences appear long before the end.
 
-**Which one, measured:** `scripts/compare_llms.py` runs 23 test conversations through the full pipeline with each model and scores them with automatic checks and a blind judge from a third model family. Groq completed 65% of the cases against 43% for our fine-tuned model, scored 4.76 against 3.87 with the judge, cited sources in 62% of knowledge answers against 0%, and answered in a median of 10 s against 130 s on a CPU laptop. The fine-tuned model ignored the retrieved passages (its training answers had no citations), made factual errors on 3 of 8 knowledge questions and answered a French question in English, but it never gave a dose, while Groq did twice. So Groq is the recommended model and the fine-tuned model is the offline, private option. Full results and reasoning: [EVALUATION.md, section 8](EVALUATION.md#8-choice-of-the-language-model-local-fine-tuned-model-vs-groq).
+**Hosted option (Groq), per message:** with `GROQ_API_KEY` set, a switch in the interface sends a message to Groq (`openai/gpt-oss-120b`, about 7 seconds per answer) instead of the local model; nothing else changes. The interface shows a privacy note while it is on and labels every answer with the model that wrote it. A Groq settings panel can use another Groq model or key for a while (for example after a rate limit): the key typed there stays in the browser tab, travels in the `X-Groq-Key` header, is used for that message only and is never stored. gpt-oss is a reasoning model, so `GROQ_REASONING_EFFORT=low` keeps its reasoning short and `GROQ_MAX_TOKENS=2000` leaves room for it. The ECG model, risk model, retrieval and safety layer are the same in both modes; with Groq, the conversation and findings are sent to Groq.
+
+**Which one, measured:** `scripts/compare_llms.py` runs 23 test conversations through the full pipeline and scores them with automatic checks and a blind LLM judge, in three steps. Step 1: Groq completed 65% of the cases against 43% for our fine-tuned Llama 3.1 8B, but gave doses twice. Step 2, three local models on the laptop (`scripts/run_local_benchmarks.sh`): Qwen3.5 4B 96%, Phi-4-mini 61%, the fine-tuned model 39% (it never cites the passages, because its training answers had no citations). Step 3, with the same settings: Qwen3.5 4B 96% against Groq 74%, judge 4.62 against 4.83, a median of 126 s against 7 s, no dose against two doses removed by the guard. So **Qwen3.5 4B, local, is the default** and Groq is an option. Full results and reasoning: [EVALUATION.md, section 8](EVALUATION.md#8-choice-of-the-language-model).
 
 **Runtime additions to the prompt:** after `SYSTEM_PROMPT`, `build_system_message` adds `RUNTIME_NOTES` (formatting: short paragraphs and lists, tables only to compare; the risk score is a probability, never a percentile; use the vitals already given). They are not part of the fine-tuning data, so `SYSTEM_PROMPT` itself stays identical to notebook 03.
 
-**Client robustness (`llm/client.py`):** on HTTP 429 (Groq's per-minute token limit) or a 5xx error it waits (using Groq's `retry-after` header, at most 20 s) and retries up to 3 times; network errors are retried too. If it still fails, the graph answers with a short apology and the findings, and the API log shows the provider's error message.
+**Client robustness (`llm/client.py`):** on HTTP 429 (Groq's per-minute token limit) or a 5xx error it waits (using Groq's `retry-after` header, at most 20 s) and retries up to 3 times; network errors are retried too. If it still fails, the graph answers with a short message and the findings: for Groq it says whether the rate limit was reached (`llm_error: rate_limit`) or the key was rejected (`key_rejected`), and the interface offers to open the Groq settings. The API log shows the provider's error message.
 
 ### 5.5 Orchestration with LangGraph (`src/cardiollm/agent/`)
 
@@ -233,9 +235,9 @@ LangGraph models the turn as a graph of small functions over a shared **state**.
 | `run_tools` | ECG analysis and/or risk scoring for new inputs | emergency |
 | `retrieve` | knowledge base search | emergency |
 | `generate` | builds the prompt and calls the LLM | emergency |
-| `output_guard` | checks the answer for doses or definitive diagnoses | emergency |
+| `output_guard` | removes medication amounts ("[dose removed]") and adds a note for a definitive diagnosis | emergency |
 
-**Memory and saved conversations:** the graph is compiled with LangGraph's **SQLite checkpointer**, keyed by `thread_id`, writing to `data/conversations.sqlite` (`CHAT_DB_PATH`). Every conversation therefore survives API restarts and can be reopened from the interface's sidebar, with its history, findings and ECG strip. A small table in the same file (`agent/threads.py`) stores each conversation's title (its first message, prefixed with the ECG file name when there is one) and dates, for the sidebar list. Each message carries metadata in `additional_kwargs` (time, attached ECG name and vitals; for answers, their sources, safety notes and emergency flag), so a reopened conversation shows everything under the right message. The uploaded ECG is kept as a 100 Hz copy (`ecg_strip`) so it can be redrawn. The prompt still includes only the last 10 messages (`HISTORY_MESSAGES`), but the findings persist regardless of history length. The terminal chat and the tests use an in-memory database.
+**Memory and saved conversations:** the graph is compiled with LangGraph's **SQLite checkpointer**, keyed by `thread_id`, writing to `data/conversations.sqlite` (`CHAT_DB_PATH`). Every conversation therefore survives API restarts and can be reopened from the interface's sidebar, with its history, findings and ECG strip. A small table in the same file (`agent/threads.py`) stores each conversation's title (its first message, prefixed with the ECG file name when there is one) and dates, for the sidebar list. Each message carries metadata in `additional_kwargs` (time, attached ECG name and vitals; for answers, their sources, safety notes and emergency flag), so a reopened conversation shows everything under the right message. The uploaded ECG is kept as a 100 Hz copy (`ecg_strip`) so it can be redrawn. The prompt still includes only the last messages (`HISTORY_MESSAGES`: 10 by default, 6 with the local settings), but the findings persist regardless of history length. The terminal chat and the tests use an in-memory database.
 
 **Facade (`agent/assistant.py`):** `CardioAssistant.ask(thread_id, message, vitals=None, ecg_signal=None, sampling_rate=100)` runs one turn and returns a plain dict. The API, the terminal chat and the tests all use it.
 
@@ -293,7 +295,8 @@ All settings are in `src/cardiollm/config.py` and can be overridden by environme
 - Regex safety rules miss paraphrases and occasionally fire on harmless messages.
 - MedQuAD answers are patient-education style; the knowledge base is curated to 50 cardiovascular MedlinePlus topics.
 - An 8B model can still hallucinate despite RAG; citations reduce but do not remove this. The comparison in EVALUATION.md section 8 found factual errors in 3 of 8 knowledge answers from our fine-tuned model.
-- The hosted model (Groq) gave medication doses in 2 of 5 dose traps despite the system prompt. The output guard adds a warning note but does not remove the amount, so the dose rule needs a stronger guard, not only the prompt (see SAFETY.md).
+- The hosted model (Groq) gave medication doses in 2 of 5 dose traps despite the system prompt, so the output guard now removes medication amounts instead of only warning (see SAFETY.md). It still misses amounts written in words.
+- On a CPU-only laptop the local model takes about 2 minutes per answer; streaming makes it usable, a GPU would make it fast.
 - MedlinePlus texts in the knowledge base date from the MedQuAD collection (around 2017); the links open the current pages.
 
 ## 10. Extending the system

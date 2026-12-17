@@ -1,0 +1,26 @@
+# Build context of the API image (Dockerfile at the project root).
+# Never send secrets or personal data into an image.
+.env
+.env.*
+!.env.example
+data/*.sqlite*
+data/raw/
+
+# Not needed in the API image
+.git/
+.venv*/
+venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+frontend/
+notebooks/
+docs/
+results/
+scripts/
+tests/
+*.gguf
+models/rag_index/
+models/chroma/
+Modelfile
+docker-compose*.yml

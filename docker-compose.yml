@@ -1,0 +1,79 @@
+# CardioLLM with Docker: everything runs on this computer.
+#
+#   docker compose up -d          start (the first time, Ollama downloads Qwen3.5 4B, about 3.4 GB)
+#   open http://localhost:3000 (or the port set by WEB_PORT in .env)
+#   docker compose down           stop (conversations and the model are kept in Docker volumes)
+#
+# Already running Ollama on this computer (with the model pulled)? Skip the Ollama container:
+#   OLLAMA_URL=http://host.docker.internal:11434/v1 docker compose up -d --no-deps api web
+#
+# Images: built locally, or pulled from Docker Hub when DOCKERHUB_USER is set (see docs/DOCKER.md).
+# Your .env (Groq key, settings) is read when the containers start; it is never put in an image.
+
+name: cardiollm
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "8192"   # same as the Modelfile: long chats keep the rules
+      OLLAMA_KEEP_ALIVE: 30m          # keep the model in memory between questions
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # Runs once: downloads the model into the ollama volume (does nothing if it is already there).
+  ollama-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen3.5:4b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: ${DOCKERHUB_USER:-cardiollm}/cardiollm-api:${TAG:-latest}
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Inside Docker these must point at the containers, whatever .env says for a normal run.
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      CHAT_DB_PATH: /data/conversations.sqlite
+      LLM_BASE_URL: ${OLLAMA_URL:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
+    volumes:
+      - conversations:/data
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the API reach an Ollama running on this computer
+    depends_on:
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+
+  web:
+    image: ${DOCKERHUB_USER:-cardiollm}/cardiollm-web:${TAG:-latest}
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "${WEB_PORT:-3000}:3000"   # port 3000 busy on your computer? set WEB_PORT=3001 in .env
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  ollama:          # downloaded models
+  conversations:   # saved chats (personal data, stays on this computer)
