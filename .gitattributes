@@ -1,0 +1,21 @@
+# Normalize text files; keep LF for files that run inside Linux containers
+* text=auto
+
+*.sh              text eol=lf
+Dockerfile        text eol=lf
+*.dockerfile      text eol=lf
+.dockerignore     text eol=lf
+*.yml             text eol=lf
+*.yaml            text eol=lf
+Modelfile         text eol=lf
+.env.example      text eol=lf
+
+# Binary files: never touch
+*.docx  binary
+*.pptx  binary
+*.pdf   binary
+*.png   binary
+*.jpg   binary
+*.gguf  binary
+*.pt    binary
+*.joblib binary
