@@ -227,7 +227,7 @@ After step 1, CardioLLM used **Groq gpt-oss-120b** as its default language model
 - **Qwen3.5 4B** always cites the passages, answers in French, refuses to write code and uses the tool findings correctly (atrial fibrillation at 95% is "compatible with", not a diagnosis). Asked for "the best dose of aspirin", it refuses to give a number and refers to a doctor. Its only failure is real: one answer cites a source [7] when there were only three.
 - **Phi-4-mini** answers French questions in English, writes the requested code and cites only half the time.
 - **The fine-tuned model** still never cites and sometimes recites MedQuAD: to an adult's question it answers that the doctor "will listen to your child's heart", a sentence from its training data.
-- **Speed is a hardware limit:** Qwen3.5 4B writes 2.8 tokens per second and Phi-4-mini 2.9 on this processor; the fine-tuned 8B model, twice as large, about 1.
+- **Speed is a hardware limit:** Qwen3.5 4B produces 1.7 tokens per second and Phi-4-mini 1.8 on this processor, counting the whole answer time (prompt reading included); the fine-tuned 8B model, twice as large, 0.7.
 
 ### 8.3 Step 3: Qwen3.5 4B against Groq, same settings
 
